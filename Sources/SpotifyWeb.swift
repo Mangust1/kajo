@@ -39,12 +39,8 @@ final class SpotifyWeb: ObservableObject {
     }
     /// Current user's id from GET /me (owner check for "Remove from playlist"), cached for the session.
     @Published var userID: String?
-    /// Our device is missing (caption shown, or a player command answered 404): the watchdog checks it.
-    var onDeviceMissing: (() -> Void)?
-
     private func deviceNotFound() {
-        caption = "device \"\(deviceName)\" not found (is spotifyd running?)"
-        onDeviceMissing?()
+        caption = "device \"\(deviceName)\" not found (is Soloist running?)"
     }
 
     private struct Token: Codable { var access_token: String; var refresh_token: String; var expires_at: Double; var scope: String? }
@@ -213,11 +209,13 @@ final class SpotifyWeb: ObservableObject {
                     if code == 401, !retried { self.api(method, path, json: json, retried: true, quiet: quiet, done: done); return }
                     if quiet {}
                     else if code == 0 { self.caption = err?.localizedDescription ?? "network error" }
+                    // 403 "Restriction violated" on pause/play = already paused/playing (two pauses in a row, e.g.
+                    // one per AirPod taken out): the player is in the wanted state, not an error.
+                    else if code == 403, path.hasPrefix("/me/player/pause") || path.hasPrefix("/me/player/play") { self.caption = "" }
                     else if code >= 300 {
                         let j = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
                         let msg = (j?["error"] as? [String: Any])?["message"] as? String
                         self.caption = "Spotify: " + (msg ?? "HTTP \(code)")
-                        if code == 404, path.hasPrefix("/me/player") { self.onDeviceMissing?() }   // "no active device"
                     } else { self.caption = "" }
                     done(code, data)
                 }
@@ -241,35 +239,15 @@ final class SpotifyWeb: ObservableObject {
         }
     }
 
-    /// Last playback context seen for a track (GET /me/player): the playlist/album to resume in,
-    /// plus shuffle/repeat. `contextURI` is nil when Spotify reports none (e.g. a lone track).
-    struct PlaybackContext { let trackID: String; let contextURI: String?; let shuffle: Bool?; let repeatState: String? }
-    private(set) var lastContext: PlaybackContext?
-
-    /// Quietly reads /me/player and remembers its context when it is playing `trackID`. The Web API
-    /// lags spotifyd's track change, so a mismatch retries after 2 s (twice at most).
-    func noteContext(trackID: String, attempt: Int = 1) {
-        guard hasToken, !trackID.isEmpty else { return }
+    /// Quietly reads /me/player for the current shuffle/repeat modes.
+    func noteContext() {
+        guard hasToken else { return }
         api("GET", "/me/player", quiet: true) { [weak self] code, data in
             guard let self, code == 200,
                   let j = data.flatMap({ try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }) else { return }
-            if let v = j["shuffle_state"] as? Bool { self.shuffleState = v }   // modes are current even when the item lags
+            if let v = j["shuffle_state"] as? Bool { self.shuffleState = v }
             if let v = j["repeat_state"] as? String { self.repeatState = v }
-            guard (j["item"] as? [String: Any])?["id"] as? String == trackID else {
-                if attempt < 3 { DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.noteContext(trackID: trackID, attempt: attempt + 1) } }
-                return
-            }
-            self.lastContext = PlaybackContext(trackID: trackID,
-                                               contextURI: (j["context"] as? [String: Any])?["uri"] as? String,
-                                               shuffle: j["shuffle_state"] as? Bool,
-                                               repeatState: j["repeat_state"] as? String)
         }
-    }
-
-    /// After a resume: put shuffle/repeat back to what `ctx` saw.
-    private func restoreModes(_ ctx: PlaybackContext?, deviceID id: String) {
-        guard let ctx, ctx.shuffle != nil || ctx.repeatState != nil else { return }
-        applyModes(shuffle: ctx.shuffle, repeatState: ctx.repeatState, deviceID: id)
     }
 
     /// Set shuffle/repeat once playback has started. spotifyd (librespot) resets shuffle when a new
@@ -323,70 +301,8 @@ final class SpotifyWeb: ObservableObject {
         }
     }
 
-    /// spotifyd session drop healed but playback stayed stopped: if nothing plays anywhere, start
-    /// the configured device again — same track → transfer + play (seek only when > 5 s off),
-    /// another or no track loaded → play `trackID` at `positionMs`, inside its remembered playlist/
-    /// album context when `noteContext` saw one (else as a lone track, which stops at its end).
-    /// Shuffle/repeat are put back afterwards when they differ. Errors → caption.
-    /// After spotifyd rebuilds its session the device is missing from /me/player/devices for a few
-    /// seconds, so the lookup polls once a second for up to 15 s before captioning "not found";
-    /// /me/player is read after the device is back so the "nothing plays" check is fresh.
-    /// spotifyd's fresh player starts at its config initial_volume, so once the device is back
-    /// `volumePercent` (the remembered `spotify.lastVolume`, else the volume before the drop) is restored on it when it differs by > 2 —
-    /// after a successful resume, or right away when something already plays (user pressed play).
-    /// `alreadyPlaying` runs when that check finds playback (the caller stops retrying).
-    // ponytail: "nothing plays" is judged from one GET /me/player; a client that starts playing a
-    // second later gets overridden by the transfer. Acceptable for retries within 10 min of the drop.
-    func resumeAfterDrop(trackID: String, positionMs: Int, volumePercent: Int?, alreadyPlaying: @escaping () -> Void = {}) {
-        guard hasToken else { return }
-        waitForDevice(named: deviceName, tries: 15) { [weak self] d in
-            guard let self else { return }
-            guard let d, let id = d.deviceID else { self.deviceNotFound(); return }
-            let restoreVolume = {
-                guard let v = volumePercent, abs((d.volume ?? -100) - v) > 2 else { return }
-                self.setVolume(v, deviceID: id)   // by device id: another device may be the active one
-            }
-            self.api("GET", "/me/player", quiet: true) { code, data in
-                guard code == 200 || code == 204 else { return }   // 204 = no active device
-                let j = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-                if j?["is_playing"] as? Bool == true { restoreVolume(); alreadyPlaying(); return }   // playing here or elsewhere: leave playback
-                let loaded = (j?["item"] as? [String: Any])?["id"] as? String
-                let progress = j?["progress_ms"] as? Int ?? 0
-                let ctx = self.lastContext?.trackID == trackID ? self.lastContext : nil
-                let resumed = {   // after api() cleared the caption
-                    self.caption = "Resumed after a Spotify disconnect"; restoreVolume(); self.restoreModes(ctx, deviceID: id)
-                }
-                if loaded != trackID {
-                    let uri = "spotify:track:\(trackID)"
-                    let body: [String: Any] = ctx?.contextURI.map { ["context_uri": $0, "offset": ["uri": uri], "position_ms": positionMs] }
-                        ?? ["uris": [uri], "position_ms": positionMs]
-                    self.api("PUT", "/me/player/play?device_id=\(id)", json: body) { code, _ in
-                        if code > 0, code < 300 { resumed() }
-                    }
-                    return
-                }
-                self.api("PUT", "/me/player", json: ["device_ids": [id], "play": true]) { code, _ in
-                    guard code > 0, code < 300 else { return }
-                    guard abs(progress - positionMs) > 5000 else { resumed(); return }
-                    self.api("PUT", "/me/player/seek?position_ms=\(positionMs)&device_id=\(id)") { code, _ in
-                        if code > 0, code < 300 { resumed() }
-                    }
-                }
-            }
-        }
-    }
-
-    /// spotifyd came back (any cause): once the device is listed again, put `percent` back on it
-    /// when its fresh volume differs by > 2. By device id: another device may be the active one.
-    func restoreVolume(_ percent: Int) {
-        guard hasToken else { return }
-        waitForDevice(named: deviceName, tries: 15) { [weak self] d in
-            guard let self, let d, let id = d.deviceID, abs((d.volume ?? -100) - percent) > 2 else { return }
-            self.setVolume(percent, deviceID: id, quiet: true)   // keeps a watchdog/resume caption
-        }
-    }
-
     func pause()    { api("PUT", "/me/player/pause") }
+    func seek(ms: Int) { api("PUT", "/me/player/seek?position_ms=\(ms)") }
     func next()     { api("POST", "/me/player/next") }
     func previous() { api("POST", "/me/player/previous") }
     func setVolume(_ percent: Int, deviceID: String? = nil, quiet: Bool = false) {
@@ -750,26 +666,6 @@ final class SpotifyWeb: ObservableObject {
                        volume: j["volume_percent"] as? Int)
             }
             done?(self.devices)
-        }
-    }
-
-    /// Watchdog probe: is `deviceName` in /me/player/devices? nil = the read failed (offline, no token).
-    func deviceListed(done: @escaping (Bool?) -> Void) {
-        guard hasToken else { done(nil); return }
-        api("GET", "/me/player/devices", quiet: true) { [weak self] code, data in
-            guard let self, code == 200 else { done(nil); return }
-            let list = (data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["devices"] as? [[String: Any]]) ?? []
-            done(list.contains { ($0["name"] as? String) == self.deviceName })
-        }
-    }
-
-    /// After a zeroconf addUser: re-read the device list once a second until `name` is listed
-    /// and selectable, giving up after `tries` reads (nil).
-    func waitForDevice(named name: String, tries: Int = 10, done: @escaping (Device?) -> Void) {
-        loadDevices { [weak self] list in
-            if let d = list.first(where: { $0.name == name && $0.selectable }) { done(d); return }
-            guard tries > 1 else { done(nil); return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self?.waitForDevice(named: name, tries: tries - 1, done: done) }
         }
     }
 

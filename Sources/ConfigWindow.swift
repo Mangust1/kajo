@@ -94,13 +94,11 @@ let configFiles: [ConfigFile] = [
         }
         """),
     ConfigFile(name: "config.json", title: "Now Playing", symbol: "music.note", secret: false,
-        blurb: "Where Now Playing gets its music. Spotify app and Apple Music are scripted (approve Automation → Spotify / Music on first use); spotifyd is a headless Connect player driven through the Spotify Web API (README: Spotify without the desktop app). Stored in config.json; relaunch Kajo to switch.",
+        blurb: "Where Now Playing gets its music. Spotify app and Apple Music are scripted (approve Automation → Spotify / Music on first use); Soloist is a headless Connect player driven through the Spotify Web API (README: Spotify without the desktop app). Stored in config.json; relaunch Kajo to switch.",
         fields: [
-            Field(key: "musicSource", label: "Music source", kind: .choice([("spotify", "Spotify app"), ("spotifyd", "spotifyd"), ("applemusic", "Apple Music")])),
+            Field(key: "musicSource", label: "Music source", kind: .choice([("spotify", "Spotify app"), ("spotifyd", "Soloist"), ("applemusic", "Apple Music")])),
             Field(key: "spotifyClientID", label: "Spotify app client ID (Web API controls)", kind: .text(""), onlyIf: ("musicSource", "spotifyd")),
-            Field(key: "spotifyDevice", label: "spotifyd device name", kind: .text("MacBook"), onlyIf: ("musicSource", "spotifyd")),
-            Field(key: "spotifyAutoResume", label: "Resume spotifyd after a Spotify disconnect", kind: .toggle, onlyIf: ("musicSource", "spotifyd")),
-            Field(key: "spotifydLaunchLabel", label: "spotifyd LaunchAgent label (watchdog, empty = off)", kind: .text("fi.mangusti.spotifyd"), onlyIf: ("musicSource", "spotifyd")),
+            Field(key: "spotifyDevice", label: "Soloist device name", kind: .text("MacBook"), onlyIf: ("musicSource", "spotifyd")),
         ],
         template: """
         {

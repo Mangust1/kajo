@@ -38,9 +38,9 @@ final class NowPlayingModel: ObservableObject {
     @Published var openPlaylist: SpotifyWeb.Playlist?   // Playlists slide-over showing this one's tracks (Esc goes back first)
     @Published var showDevices = false     // spotifyd only: the device picker popover is open (Esc closes it first)
     /// spotifyd mode: never AppleScript, launch or restart Spotify.app; controls go through the Web API.
+    /// The name is historical: the player behind it is Soloist, fed in by tools/soloist-bridge.py.
     let spotifyd = musicSource == "spotifyd"
     let web: SpotifyWeb? = musicSource == "spotifyd" ? SpotifyWeb() : nil
-    let zeroconf = SpotifyZeroconf()   // device picker's "On your network" (idle until the picker opens)
     /// Apple Music mode ("musicSource": "applemusic"): Music.app's playerInfo notification + AppleScript.
     /// Opening the tab never launches Music (every script checks `is running` first); play/pause may.
     let appleMusic = musicSource == "applemusic"
@@ -51,6 +51,7 @@ final class NowPlayingModel: ObservableObject {
     @Published var musicCaption = ""        // applemusic: library errors, shown by the slide-overs
     private var musicTrackKey = ""          // applemusic: name/artist/album of the shown track (artwork reload)
     private var exportSub: AnyCancellable?  // nowplaying.json for SketchyBar (all sources)
+    var remoteSub: AnyCancellable?   // system media controls (MediaRemote.swift)
     @Published var musicNext: [LibraryItem] = []   // applemusic: next tracks of the current playlist (up to 25)
     @Published var musicNextNote = ""       // applemusic: muted caption instead of the list (shuffle on)
     var musicNextKey = ""                   // track|shuffle|repeat the list was last read for
@@ -64,7 +65,7 @@ final class NowPlayingModel: ObservableObject {
 
     init() {
         startNowPlayingExport()
-        if spotifyd { watchSpotifydState(); startWatchdog(); return }
+        if spotifyd { watchSpotifydState(); startRemoteCommands(); return }
         if appleMusic {   // posted by Music on every play/pause/track change; needs no Automation grant
             DistributedNotificationCenter.default().addObserver(
                 forName: NSNotification.Name("com.apple.Music.playerInfo"), object: nil, queue: .main
@@ -142,7 +143,7 @@ final class NowPlayingModel: ObservableObject {
             tabOpen = true
             refreshQueue()
             web?.loadDevices()   // device-button tint
-            web?.noteContext(trackID: trackID)   // context may have changed without a track change
+            web?.noteContext()   // shuffle/repeat may have changed without a track change
             timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
             return
         }
@@ -152,8 +153,8 @@ final class NowPlayingModel: ObservableObject {
 
     func stopPolling() { timer?.invalidate(); timer = nil; tabOpen = false; queuePending?.cancel() }
 
-    /// spotifyd: refresh "Next" — on tab open, after track changes, `start` events and a session
-    /// reconnect while the tab is open. No timer. A failed or empty read while playing retries at
+    /// spotifyd: refresh "Next" — on tab open, after track changes and `start` events while the
+    /// tab is open. No timer. A failed or empty read while playing retries at
     /// +2 s, then +5 s (max 2 per trigger; a newer trigger supersedes the chain): after a session
     /// drop Spotify answers empty/errors for a while and nothing else would re-ask.
     private var tabOpen = false
@@ -270,26 +271,10 @@ final class NowPlayingModel: ObservableObject {
 
     /// Device picker row click: transfer playback there, then re-read the queue (Spotify lags ~1 s).
     func transferPlayback(to d: SpotifyWeb.Device) {
-        resumeArmed = nil; spotifydWantsPlay = false   // spotifyd's stop after a transfer away is not a failure
         web?.transfer(to: d) { [weak self] ok in
             guard ok else { return }
             self?.refreshQueue(after: 1)
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self?.web?.loadDevices() }   // re-tint
-        }
-    }
-
-    /// "On your network" row click: sign the speaker in with spotifyd's login (zeroconf addUser),
-    /// wait until the Web API lists it, then transfer playback there. addUser errors stay on the row.
-    func connectSpeaker(_ s: SpotifyZeroconf.Speaker) {
-        guard let web else { return }
-        zeroconf.addUser(s) { [weak self] ok in
-            guard ok, let self else { return }
-            self.showDevices = false
-            web.caption = "Connecting \(s.name)…"
-            web.waitForDevice(named: s.name) { [weak self] d in
-                guard let d else { web.caption = "\(s.name) signed in, but Spotify doesn't list it yet"; return }
-                self?.transferPlayback(to: d)
-            }
         }
     }
 
@@ -444,39 +429,13 @@ final class NowPlayingModel: ObservableObject {
     }
 
     func playPause() {
-        resumeArmed = nil   // a user action wins over auto-resume
         if let web {
-            let wantPlay = !isPlaying
-            lastAction = (wantPlay, Date())
-            if !wantPlay { spotifydWantsPlay = false }   // our own pause is not a failed playback
-            wantPlay ? web.play() : web.pause()
+            isPlaying ? web.pause() : web.play()
         } else { control("playpause", launch: appleMusic) }   // Apple Music: the play button may launch Music
     }
 
-    // MARK: spotifyd watchdog (see SpotifydWatchdog.swift)
-    private var watchdog: SpotifydWatchdog?
-    private var lastAction: (play: Bool, at: Date)?   // last play/pause press
-    private var lastMissAt = Date.distantPast         // last "device not found" from the Web API
-
-    private func startWatchdog() {
-        guard let web, !spotifydLaunchLabel.isEmpty else { return }
-        let w = SpotifydWatchdog(label: spotifydLaunchLabel, web: web)
-        w.onRecovered = { [weak self] in
-            // A play/pause that failed with "not found" while the tab is open: retry it once.
-            guard let self, let a = self.lastAction, self.tabOpen, self.lastMissAt >= a.at,
-                  Date().timeIntervalSince(a.at) < 120, let web = self.web else { return }
-            self.lastAction = nil
-            if !a.play { self.spotifydWantsPlay = false }
-            a.play ? web.play() : web.pause()
-        }
-        web.onDeviceMissing = { [weak self, weak w] in
-            self?.lastMissAt = Date()
-            w?.schedule(after: 0)
-        }
-        watchdog = w
-    }
-    func next()      { resumeArmed = nil; if let web { web.next() } else { control("next track") } }
-    func previous()  { resumeArmed = nil; if let web { web.previous() } else { control("previous track") } }
+    func next()      { if let web { web.next() } else { control("next track") } }
+    func previous()  { if let web { web.previous() } else { control("previous track") } }
 
     private func control(_ cmd: String, launch: Bool = false) {
         let app = appleMusic ? "Music" : "Spotify"
@@ -543,14 +502,11 @@ final class NowPlayingModel: ObservableObject {
         func str(_ k: String) -> String { j[k].map { "\($0)" } ?? "" }
         let event = str("PLAYER_EVENT")
         let at = (j["ts"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) } ?? Date()
-        let volumeBefore = volume   // the drop event may already carry the fresh player's volume
         if let v = Double(str("VOLUME")) { volume = min(1, max(0, v / 65535)) }
 
-        noteSessionEvent(event, at: at, volumeBefore: volumeBefore)
         // Fields persist in the file, so only the event that carries them is fresh. REPEAT: none|all|track.
         if event == "shuffle_changed", let web { web.shuffleState = str("SHUFFLE") == "true" }
         if event == "repeat_changed", let web { web.repeatState = ["all": "context", "track": "track"][str("REPEAT")] ?? "off" }
-        learnVolume(before: volumeBefore)
         let name = str("TRACK_NAME")
         guard !name.isEmpty, !["stop", "sessiondisconnected"].contains(event) else {
             hasTrack = false; isPlaying = false; setPosition(0, duration: durationSec); return
@@ -565,10 +521,10 @@ final class NowPlayingModel: ObservableObject {
         if ["change", "load", "start"].contains(event), !id.isEmpty, skipIDs.removeValue(forKey: id) != nil { web?.next() }
         if id != trackID {
             trackID = id; artist = ""; album = ""; positionAt = .distantPast   // new track starts at 0 unless the event says otherwise
-            web?.noteContext(trackID: id)   // playlist/album context for auto-resume
+            web?.noteContext()   // shuffle/repeat of the new context
             if tabOpen, ["change", "load", "start"].contains(event) { refreshQueue(after: 2) }   // Spotify's queue lags the change
         } else if tabOpen, event == "start" {
-            refreshQueue(after: 2)   // same track restarted (auto-resume, play after pause): the queue may have been read mid-drop
+            refreshQueue(after: 2)   // same track restarted (play after pause)
         }
         title = name
         let duration = (Double(str("TRACK_DURATION")) ?? 0) / 1000
@@ -597,132 +553,6 @@ final class NowPlayingModel: ObservableObject {
                 Self.shareArtist(info.artist, trackID: id)
             }
         }
-    }
-
-    // MARK: auto-resume after a session drop or a failed load
-    // spotifyd issue #1306: Spotify resets the session mid-song (sessiondisconnected), spotifyd
-    // reconnects by itself (sessionconnected), but playback stays stopped. And on flaky Wi-Fi
-    // (hotel, 2026-11-02 08:12–08:17 in ~/Library/Logs/spotifyd-events.log) a `load` dies into
-    // `stop`/`unavailable` a few times, then the session drops for 2 min, then a `start` dies again.
-    // `spotifydWantsPlay` = spotifyd was asked to play (set on load/start, cleared on pause,
-    // endoftrack and Kajo's own pause/transfer). Arm when that flag (or isPlaying) is set and a
-    // stop/unavailable/sessiondisconnected arrives; endoftrack → stop of a lone track doesn't arm.
-    // Armed: resumeAfterDrop 10 s, 20 s, 40 s after arming, then every 60 s; never while the session
-    // is down — sessionconnected fires right away and the backoff continues. A `start` disarms
-    // (success), so does finding something already playing (here or on another device). 10 min
-    // after the first arm it gives up and only restores the volume.
-    // ponytail: a start that dies within 30 s re-arms with the original arm time, so a
-    // start→stop loop still ends at 10 min. A retry may overlap one still waiting for the device
-    // (up to 15 s); the second sees is_playing and only fixes the volume.
-    // Stuck drop (2026-11-02 08:41, librespot 0.8): spotifyd logged the disconnect but its Spirc
-    // never ended, so it never reconnected (13 min until a manual kickstart). sessiondisconnected
-    // with no sessionconnected for 3 min kicks spotifyd once via the watchdog ("spotifyd stuck,
-    // restarted"); the armed resume survives the kick and fires on the next sessionconnected.
-    // ponytail: one kick per drop; if the kicked spotifyd stays down too, it is left alone.
-    // Upgrade path: a second kick with backoff plus a persistent warning in the tab.
-    private var resumeArmed: (trackID: String, positionMs: Int, volumePercent: Int?, at: Date)?
-    private var resumeTimer: DispatchWorkItem?
-    private var resumeTries = 0
-    private var resumeStreak: (armedAt: Date, startAt: Date)?   // last arm a `start` disarmed
-    private var spotifydWantsPlay = false
-    private var sessionDown = false
-    private var stuckTimer: DispatchWorkItem?
-    private static let resumeWindow: TimeInterval = 600
-
-    private func noteSessionEvent(_ event: String, at: Date, volumeBefore: Double?) {
-        switch event {
-        case "load":
-            spotifydWantsPlay = true
-        case "pause", "endoftrack":
-            spotifydWantsPlay = false
-        case "stop", "unavailable":
-            if spotifydWantsPlay || isPlaying { armResume(volumeBefore: volumeBefore) }
-        case "sessiondisconnected":
-            if !sessionDown, spotifyAutoResume, let watchdog {   // re-reads of the same file don't re-arm
-                stuckTimer?.cancel()
-                let w = DispatchWorkItem { [weak self] in
-                    guard let self, self.sessionDown else { return }
-                    watchdog.kick(caption: "spotifyd stuck, restarted")
-                }
-                stuckTimer = w
-                DispatchQueue.main.asyncAfter(deadline: .now() + 180, execute: w)
-            }
-            sessionDown = true
-            // Re-reads of the same file see isPlaying already false, so this arms once per drop.
-            if spotifydWantsPlay || isPlaying { armResume(volumeBefore: volumeBefore) }
-        case "sessionconnected":
-            sessionDown = false
-            stuckTimer?.cancel(); stuckTimer = nil
-            connectedAt = Date()
-            if resumeArmed != nil { fireResume() }   // the resume restores lastVolume itself
-            else if let v = Self.lastVolume, let web, web.hasToken { web.restoreVolume(v) }
-            if tabOpen, let web, web.hasToken {   // a read during the drop came back empty/failed: re-read once the device is back
-                web.waitForDevice(named: web.deviceName) { [weak self] d in
-                    guard d != nil, let self, self.tabOpen else { return }
-                    self.refreshQueue(after: 1)
-                }
-            }
-        case "start":
-            spotifydWantsPlay = true
-            if let r = resumeArmed { resumeStreak = (r.at, Date()) }
-            disarmResume()   // playing again (our resume, spotifyd itself, another client)
-        default: break
-        }
-    }
-
-    /// No-op when already armed: a repeat stop/disconnect keeps the first arm time and backoff.
-    private func armResume(volumeBefore: Double?) {
-        guard spotifyAutoResume, resumeArmed == nil, let web, web.hasToken, !trackID.isEmpty else { return }
-        tick()   // stop/disconnect carry POSITION_MS=0 or none: take the extrapolated position instead
-        let at = resumeStreak.flatMap { Date().timeIntervalSince($0.startAt) < 30 ? $0.armedAt : nil } ?? Date()
-        resumeArmed = (trackID, Int(positionSec * 1000), Self.lastVolume ?? volumeBefore.map { Int(($0 * 100).rounded()) }, at)
-        resumeTries = 0
-        if !sessionDown { scheduleResume() }   // while down, sessionconnected fires it
-    }
-
-    private func disarmResume() {
-        resumeArmed = nil
-        resumeTimer?.cancel(); resumeTimer = nil
-    }
-
-    private func scheduleResume() {
-        resumeTimer?.cancel()
-        let delays: [TimeInterval] = [10, 20, 40]
-        let w = DispatchWorkItem { [weak self] in self?.fireResume() }
-        resumeTimer = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + (resumeTries < delays.count ? delays[resumeTries] : 60), execute: w)
-        resumeTries += 1
-    }
-
-    // MARK: remembered volume
-    // A spotifyd PROCESS restart (launchd kickstart, upgrade, reboot) starts a fresh player at its
-    // initial_volume and emits sessionconnected + volumeset with no disconnect, so the pre-drop
-    // volume above never exists. Remember the user's last deliberate volume instead: learned while
-    // a track plays, ignored for 10 s after a sessionconnected (the fresh player's default, and our
-    // own restore, land there), put back on every sessionconnected.
-    // ponytail: "deliberate" = changed while playing outside that window; a volume changed while
-    // paused isn't learned. Upgrade path: tag Kajo's own setVolume calls if that ever matters.
-    private static let lastVolumeKey = "spotify.lastVolume"
-    static var lastVolume: Int? { UserDefaults.standard.object(forKey: lastVolumeKey) as? Int }
-    private var connectedAt = Date.distantPast
-
-    private func learnVolume(before: Double?) {
-        guard let v = volume, v != before, isPlaying, Date().timeIntervalSince(connectedAt) > 10 else { return }
-        UserDefaults.standard.set(Int((v * 100).rounded()), forKey: Self.lastVolumeKey)
-    }
-
-    private func fireResume() {
-        resumeTimer?.cancel(); resumeTimer = nil
-        guard let r = resumeArmed, !sessionDown, let web else { return }   // down: sessionconnected fires again
-        guard Date().timeIntervalSince(r.at) < Self.resumeWindow else {   // too late to resume, still fix the volume
-            disarmResume()
-            if let v = r.volumePercent { web.restoreVolume(v) }
-            return
-        }
-        web.resumeAfterDrop(trackID: r.trackID, positionMs: r.positionMs, volumePercent: r.volumePercent) { [weak self] in
-            self?.disarmResume()   // something already plays (here or elsewhere): leave it alone
-        }
-        scheduleResume()   // disarmed by the next `start` when this one works
     }
 
     /// Writes ARTIST + ARTIST_TRACK_ID into the spotifyd state file so SketchyBar's music item
@@ -1047,6 +877,14 @@ extension NowPlayingModel {
 
     // MARK: controls (optimistic; the 0.25 s refresh in control() corrects them)
     func setMusicVolume(_ v: Double) { volume = v; control("set sound volume to \(Int((v * 100).rounded()))") }
+    /// Seek on any source (progress bar drag). Optimistic: the bar jumps now, the player's next report corrects it.
+    func seek(to fraction: Double) {
+        guard hasTrack, durationSec > 0 else { return }
+        if appleMusic { seekMusic(to: fraction); return }
+        let s = min(durationSec, max(0, fraction * durationSec))
+        setPosition(s, duration: durationSec)
+        if let web { web.seek(ms: Int(s * 1000)) } else { control("set player position to \(s)") }
+    }
     func seekMusic(to fraction: Double) {
         guard durationSec > 0 else { return }
         let s = min(durationSec, max(0, fraction * durationSec))
@@ -1150,6 +988,7 @@ extension NowPlayingModel {
 }
 
 struct MusicTab: View {
+    @State private var scrub: Double?   // 0…1 while the progress bar is being dragged
     @ObservedObject var model: NowPlayingModel
 
     var body: some View {
@@ -1238,12 +1077,18 @@ struct MusicTab: View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
                 Capsule().fill(Gruv.bg3.opacity(0.5))
-                Capsule().fill(Gruv.green).frame(width: geo.size.width * model.progress)
+                Capsule().fill(Gruv.green).frame(width: geo.size.width * (scrub ?? model.progress))
             }
-            .frame(height: 4)
+            .frame(height: scrub == nil ? 4 : 6)
             .frame(maxHeight: .infinity)   // centred in a 14 pt hit area
             .contentShape(Rectangle())
-            .onTapGesture { loc in if model.appleMusic { model.seekMusic(to: loc.x / max(1, geo.size.width)) } }   // click to seek (Apple Music only)
+            // Click or drag to seek: the bar and the elapsed time follow the pointer, the player seeks once on release.
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { g in scrub = min(1, max(0, g.location.x / max(1, geo.size.width))) }
+                .onEnded { g in
+                    model.seek(to: min(1, max(0, g.location.x / max(1, geo.size.width))))
+                    scrub = nil
+                })
         }
         .frame(height: 14)
         .padding(.vertical, -5)   // lays out as the old 4 pt bar
@@ -1251,7 +1096,7 @@ struct MusicTab: View {
 
     private var timeRow: some View {
         HStack {
-            Text(mmss(model.positionSec))
+            Text(mmss(scrub.map { $0 * model.durationSec } ?? model.positionSec))
             Spacer()
             Text(mmss(model.durationSec))
         }
@@ -1593,23 +1438,17 @@ struct DevicesButton: View {
             .buttonStyle(.plain)
             .help("Play on…")
             .popover(isPresented: $model.showDevices, arrowEdge: .bottom) {
-                DevicesPicker(model: model, web: web, zc: model.zeroconf)
+                DevicesPicker(model: model, web: web)
             }
         }
     }
 }
 
-/// The device picker's content: Spotify Connect devices, fetched each time it opens, plus
-/// Connect speakers found on the LAN that the account doesn't list yet (browsed while open).
+/// The device picker's content: the account's Spotify Connect devices, fetched each time it opens.
+/// A speaker that isn't listed yet has to be connected once from the phone.
 private struct DevicesPicker: View {
     @ObservedObject var model: NowPlayingModel
     @ObservedObject var web: SpotifyWeb
-    @ObservedObject var zc: SpotifyZeroconf
-
-    /// LAN speakers minus our own spotifyd and anything the Web API already lists.
-    private var network: [SpotifyZeroconf.Speaker] {
-        zc.speakers.filter { s in s.name != spotifyDevice && !web.devices.contains { $0.name == s.name } }
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -1627,62 +1466,15 @@ private struct DevicesPicker: View {
                     model.transferPlayback(to: d)
                 }
             }
-            if network.isEmpty {
-                Text("Speakers on your network: connect once from Spotifast or the phone.")
-                    .font(.caption2).foregroundStyle(Gruv.gray)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 2)
-            } else {
-                Text("On your network").font(.caption.weight(.semibold)).foregroundStyle(Gruv.fg2).padding(.top, 4)
-                ForEach(network) { s in
-                    NetworkSpeakerRow(speaker: s, zc: zc) { model.connectSpeaker(s) }
-                }
-            }
+            Text("Speaker missing? Connect it once from the phone.")
+                .font(.caption2).foregroundStyle(Gruv.gray)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 2)
         }
         .padding(12)
         .frame(width: 250)
         .background(Gruv.bg0)
-        .onAppear { web.loadDevices(); zc.start() }
-        .onDisappear { zc.stop() }
-    }
-}
-
-/// A Connect speaker from Bonjour that isn't on the account yet. Click = zeroconf addUser.
-private struct NetworkSpeakerRow: View {
-    let speaker: SpotifyZeroconf.Speaker
-    @ObservedObject var zc: SpotifyZeroconf
-    let action: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        let busy = zc.connecting == speaker.id
-        let usable = zc.hasCredentials && zc.connecting == nil
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: "hifispeaker").font(.system(size: 13)).foregroundStyle(Gruv.fg2).frame(width: 18)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(speaker.name).font(.callout).foregroundStyle(Gruv.fg1).lineLimit(1)
-                    if !zc.hasCredentials {
-                        Text("needs spotifyd login").font(.caption2).foregroundStyle(Gruv.gray)
-                    } else if busy {
-                        Text("connecting…").font(.caption2).foregroundStyle(Gruv.gray)
-                    } else if let err = zc.errors[speaker.id] {
-                        Text(err).font(.caption2).foregroundStyle(Gruv.orange).lineLimit(2)
-                    } else {
-                        Text("tap to connect").font(.caption2).foregroundStyle(Gruv.gray)
-                    }
-                }
-                Spacer(minLength: 4)
-                if busy { ProgressView().controlSize(.mini) }
-            }
-            .padding(.vertical, 5).padding(.horizontal, 7)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(hovering && usable ? Gruv.bg1 : .clear))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(!usable)
-        .opacity(zc.hasCredentials ? 1 : 0.45)
-        .onHover { hovering = $0 }
+        .onAppear { web.loadDevices() }
     }
 }
 
