@@ -81,7 +81,7 @@ final class VPNModel: ObservableObject {
                 if ip.hasPrefix("10.15.10.") || ip.hasPrefix("169.254.") { continue }  // Sidecar / link-local
                 let o = ip.split(separator: ".").compactMap { Int($0) }
                 if o.count == 4 && o[0] == 100 && o[1] >= 64 && o[1] <= 127 { tg = true; tgip = ip }   // CGNAT 100.64/10
-                else if ip.hasPrefix("10.5.0.") { nd = true; ndip = ip }                              // NordLynx
+                else if ip.hasPrefix("10.5.0.") || ip.hasPrefix("10.100.0.") { nd = true; ndip = ip }  // NordLynx / Nord over OpenVPN
                 else { ov = true; ovip = ip }                                                         // OpenVPN
             }
             if tg && !self.processRunning("Twingate") { tg = false; tgip = "" }
