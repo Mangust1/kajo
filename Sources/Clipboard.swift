@@ -13,6 +13,85 @@ import UniformTypeIdentifiers
 import ApplicationServices   // Accessibility API (AXUIElement) for quake window control
 import QuartzCore            // CADisplayLink — vsync-synced panel animation
 
+// MARK: - Command cleaner (same kajo://clip/clean, when the clipboard is not a URL)
+//
+// Shell commands copied out of a terminal UI (Claude Code) come indented and hard-wrapped.
+// Each press does the first step that changes anything:
+//   1. tidy: drop the shared indentation, trailing spaces and a "$ " / "❯ " prompt, and join lines
+//      that look wrapped (the next line's first word would not have fit on this one)
+//   2. one line: what is left after step 1 are separate statements, so they join with "; " (plain
+//      space after do / then / else / { / | / && …), and "\" continuations are folded in
+// ponytail: the wrap guess measures against the longest line in the block and needs that line to be
+// ≥ 60 chars, so two short commands stay apart; a token cut mid-word (URL wider than the pane) gets a
+// space at the cut. Passing the real pane width in is the upgrade path if that bites.
+func cleanedCommand(_ raw: String) -> (text: String, what: String)? {
+    func rstrip(_ l: String) -> String {
+        var l = l
+        while let c = l.last, c == " " || c == "\t" { l.removeLast() }
+        return l
+    }
+    func indent(_ l: String) -> Int { l.prefix { $0 == " " || $0 == "\t" }.count }
+    // Glue line b onto a wherever `when(a, b)` holds; a blank line never joins.
+    func join(_ lines: [String], dropSlash: Bool = false, sep: (String) -> String = { _ in " " },
+              when: (String, String) -> Bool) -> [String] {
+        var out: [String] = [], prev = ""
+        for l in lines {
+            if !out.isEmpty, !prev.isEmpty, !l.isEmpty, when(prev, l) {
+                var head = out.removeLast()
+                if dropSlash { head = rstrip(String(head.dropLast())) }
+                out.append(head + sep(prev) + l.drop { $0 == " " || $0 == "\t" })
+            } else { out.append(l) }
+            prev = l
+        }
+        return out
+    }
+
+    var lines = raw.components(separatedBy: .newlines).map(rstrip)
+    while lines.first?.isEmpty == true { lines.removeFirst() }
+    while lines.last?.isEmpty == true { lines.removeLast() }
+    let pad = lines.filter { !$0.isEmpty }.map(indent).min() ?? 0
+    lines = lines.map { String($0.dropFirst(min(pad, indent($0)))) }
+    if let f = lines.first, f.hasPrefix("$ ") || f.hasPrefix("❯ ") { lines[0] = String(f.dropFirst(2)) }
+
+    let width = lines.map(\.count).max() ?? 0
+    let cont: (String) -> Bool = { $0.hasSuffix("\\") }
+    let tidy = join(lines) { a, b in
+        width >= 60 && !cont(a) && a.count + 1 + (b.split(separator: " ").first?.count ?? 0) > width
+    }
+    let opens: Set<Substring> = ["do", "then", "else", "{", "(", "|", "||", "&&", "&", ";"]
+    let oneLine = join(tidy, sep: { a in
+        opens.contains(a.split(separator: " ").last ?? "") || a.hasSuffix(";") || a.hasSuffix("|") ? " " : "; "
+    }) { a, _ in !cont(a) }
+    let folded = join(oneLine, dropSlash: true) { a, _ in cont(a) }
+
+    // With "\" continuations the half-joined form is no use to anyone: press 2 goes straight to one line.
+    let steps = tidy.contains(where: cont) ? [(tidy, "command cleaned"), (folded, "joined to one line")]
+        : [(tidy, "command cleaned"), (oneLine, "joined to one line")]
+    for (ls, what) in steps {
+        let t = ls.joined(separator: "\n")
+        if t != raw { return (t, what) }
+    }
+    return nil
+}
+
+#if DEBUG
+func _cleanCommandSelfCheck() {
+    let ses = "  aws ses describe-active-receipt-rule-set \\\n    --profile prod --region eu-west-1 \\  \n    --query 'Rules[].Name'\n"
+    let s1 = cleanedCommand(ses)!.text
+    assert(s1 == "aws ses describe-active-receipt-rule-set \\\n  --profile prod --region eu-west-1 \\\n  --query 'Rules[].Name'", s1)
+    assert(cleanedCommand(s1)!.text == "aws ses describe-active-receipt-rule-set --profile prod --region eu-west-1 --query 'Rules[].Name'")
+    // hard-wrapped at ~66 columns, no backslashes → one line on the first press
+    let wrapped = "  aws ses describe-active-receipt-rule-set --profile prod --region\n  eu-west-1 --query 'Rules[].[Name,Recipients]' --output table\n"
+    assert(cleanedCommand(wrapped)!.text == "aws ses describe-active-receipt-rule-set --profile prod --region eu-west-1 --query 'Rules[].[Name,Recipients]' --output table")
+    // two short commands stay apart on press 1, join on press 2
+    assert(cleanedCommand("  cd foo\n  make build")!.text == "cd foo\nmake build")
+    assert(cleanedCommand("cd foo\nmake build")!.text == "cd foo; make build")
+    let loop = "for cc in no pl; do\n  aws x \\\n    --y\ndone"
+    assert(cleanedCommand(loop)!.text == "for cc in no pl; do aws x --y; done", cleanedCommand(loop)!.text)
+    assert(cleanedCommand("ls -la") == nil)
+}
+#endif
+
 // MARK: - URL cleaner (kajo://clip/clean, Hyper+U)
 //
 // Strips tracking params from an http(s) URL string; returns nil if the input
@@ -296,12 +375,25 @@ final class ClipboardModel: ObservableObject {
     }
 
     // Headless (kajo://clip/clean): strip tracking junk off the URL currently on
-    // the clipboard. Writes back WITHOUT suppressing capture, so the cleaned URL
+    // the clipboard, or tidy a copied shell command (cleanedCommand) when it is not a URL. Writes back WITHOUT suppressing capture, so the cleaned URL
     // lands in history as a new item on the monitor's next tick.
+    private var commandUnjoin: (oneLine: String, multiLine: String)?
     func cleanClipboardURL() {
         let pb = NSPasteboard.general
-        guard let s = pb.string(forType: .string), let cleaned = cleanedURL(s) else {
-            showHUD("🧹 not a URL"); return
+        guard let s = pb.string(forType: .string) else { showHUD("🧹 nothing to clean"); return }
+        guard let cleaned = cleanedURL(s) else {            // not a URL → treat it as a shell command
+            // The presses loop: tidy → one line → back to tidy. A one-liner can't be un-joined by rule,
+            // so the multi-line form it came from is remembered (in memory only, for the last command).
+            if let u = commandUnjoin, u.oneLine == s {
+                pb.clearContents()
+                pb.setString(u.multiLine, forType: .string)
+                showHUD("🧹 back to multi-line"); return
+            }
+            guard let c = cleanedCommand(s) else { showHUD("🧹 already clean"); return }
+            if !c.text.contains("\n") { commandUnjoin = (c.text, s) }
+            pb.clearContents()
+            pb.setString(c.text, forType: .string)
+            showHUD("🧹 " + c.what); return
         }
         if cleaned == s.trimmingCharacters(in: .whitespacesAndNewlines) {
             showHUD("🧹 already clean"); return
