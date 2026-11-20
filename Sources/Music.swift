@@ -1449,6 +1449,7 @@ struct DevicesButton: View {
 private struct DevicesPicker: View {
     @ObservedObject var model: NowPlayingModel
     @ObservedObject var web: SpotifyWeb
+    @State private var restarting = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -1470,6 +1471,25 @@ private struct DevicesPicker: View {
                 .font(.caption2).foregroundStyle(Gruv.gray)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 2)
+            if musicSource == "spotifyd" {
+                // Soloist that started before the network was up stays logged out until restarted.
+                // launchd (KeepAlive) brings it straight back, so ending the process is the restart.
+                Button {
+                    restarting = true
+                    DispatchQueue.global().async {
+                        _ = shell("/usr/bin/killall", ["soloist"])
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+                            restarting = false
+                            web.loadDevices()
+                        }
+                    }
+                } label: {
+                    Text(restarting ? "Restarting Soloist…" : "Restart Soloist")
+                        .font(.caption).foregroundStyle(Gruv.blue)
+                }
+                .buttonStyle(.plain)
+                .disabled(restarting)
+            }
         }
         .padding(12)
         .frame(width: 250)

@@ -12,6 +12,8 @@ if [ -z "$key" ]; then
   sleep 300; exit 1
 fi
 run() { /opt/homebrew/bin/soloist -n "${SOLOIST_NAME:-MacBook}" -k "$key" -w 127.0.0.1:0 -z 2000 -i 100; }
+# Started at boot before the network is up, Soloist fails its login once and never retries: wait first.
+until /usr/bin/nc -z -w 3 api.spotify.com 443 2>/dev/null; do sleep 5; done
 run; rc=$?
 if [ "$rc" = 10 ]; then
   echo "$(date '+%F %T') build expired, reinstalling the cask" >&2

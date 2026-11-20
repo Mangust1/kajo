@@ -162,6 +162,7 @@ What you get in the tab:
 Known limits:
 
 - **Soloist builds expire** (90 days after the build date). An expired build exits with code 10; the wrapper then runs `brew reinstall --cask spotify-soloist` once and starts it again.
+- **No devices after a reboot.** Soloist that starts before the network is up fails its login and does not retry. The example wrapper waits until `api.spotify.com` is reachable before starting it, and the device picker has a **Restart Soloist** link (0.49.1) that ends the process so launchd starts it again.
 - **No offline or download feature.**
 - **Soloist needs a developer API key from Spotify**, in addition to the Web API app above.
 - Search is capped at 10 results per type and Liked Songs can't be played as a list; these and the setup problems are in the wiki's [Troubleshooting](https://github.com/Mangust1/kajo/wiki/Troubleshooting#soloist-source) page.
