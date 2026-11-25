@@ -128,7 +128,7 @@ final class NetworkModel: ObservableObject {
 
     struct BerylVPNFail: Error { let msg: String }
 
-    // Route this Mac through the Beryl's VPN: `beryl_vpn.py status|on|off` next to berylScript,
+    // Route this Mac through the Beryl's VPN: `beryl_vpn.py status|on|off|nearest [cc]` next to berylScript,
     // one JSON line {"vpn","mac","peer","tunnel"} on stdout, exit 1 + stderr on error.
     // nil = unknown / not on the Beryl. The error caption lasts until the next refresh.
     @Published var berylVPN: Bool?
@@ -140,8 +140,8 @@ final class NetworkModel: ObservableObject {
     }
 
     /// Runs the CLI off-main; returns (vpn, peer) or the stderr first line.
-    private func berylVPNCall(_ cmd: String) -> Result<(Bool, String), BerylVPNFail> {
-        let r = shellStatus("/usr/bin/python3", [berylVPNCLI, cmd])
+    private func berylVPNCall(_ cmd: String...) -> Result<(Bool, String), BerylVPNFail> {
+        let r = shellStatus("/usr/bin/python3", [berylVPNCLI] + cmd)
         guard r.status == 0, let line = r.out.split(separator: "\n").last,
               let j = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
               let vpn = j["vpn"] as? Bool else {
@@ -164,6 +164,18 @@ final class NetworkModel: ObservableObject {
         DispatchQueue.global(qos: .utility).async { [weak self] in
             guard let self else { return }
             let r = self.berylVPNCall(on ? "on" : "off")
+            DispatchQueue.main.async { self.berylVPNBusy = false; self.publishBerylVPN(r) }
+        }
+    }
+
+    /// Move the tunnel's exit: `beryl_vpn.py nearest [cc]` (nil = the country the Mac is in). Takes 10–60 s,
+    /// the script restarts the tunnel and puts the old servers back itself when the new exit does not come up.
+    func setBerylExit(_ country: String?) {
+        guard !berylVPNBusy else { return }
+        berylVPNBusy = true; berylVPNError = ""
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            guard let self else { return }
+            let r = country.map { self.berylVPNCall("nearest", $0) } ?? self.berylVPNCall("nearest")
             DispatchQueue.main.async { self.berylVPNBusy = false; self.publishBerylVPN(r) }
         }
     }
@@ -504,7 +516,7 @@ struct NetworkTab: View {
             : connected ? "connected" : inRange ? "in range" : "not in range"
         let vpnOn = connected && model.berylVPN == true
         let vpnErr = !model.berylVPNError.isEmpty
-        let line = vpnErr ? model.berylVPNError
+        let line = model.berylVPNBusy ? "vpn: working…" : vpnErr ? model.berylVPNError
             : vpnOn && !model.berylVPNPeer.isEmpty ? caption + " · " + model.berylVPNPeer : caption
         let vpnEnabled = connected && model.berylVPN != nil && !model.berylVPNBusy
         let vpnBinding = Binding<Bool>(get: { vpnOn }, set: { model.setBerylVPN($0) })
@@ -523,6 +535,15 @@ struct NetworkTab: View {
             }
             .toggleStyle(.switch).controlSize(.mini).tint(Gruv.green)
             .disabled(!vpnEnabled)
+            Menu {
+                Button("Nearest server") { model.setBerylExit(nil) }
+                Button("Finland") { model.setBerylExit("fi") }
+            } label: {
+                Image(systemName: "globe").font(.system(size: 13)).foregroundColor(vpnEnabled ? Gruv.aqua : Gruv.fg4)
+            }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .disabled(!vpnEnabled)
+            .help("Where the Beryl's VPN exits: nearest server in the country you are in, or Finland")
             Button { model.runBeryl() } label: {
                 HStack(spacing: 5) {
                     if model.berylRunning { ProgressView().controlSize(.small) }
