@@ -760,6 +760,7 @@ struct HoursTab: View {
 struct HoursWindow: View {
     @ObservedObject var model: HoursModel
     @State private var copiedKey: String?
+    @State private var summarizing = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -777,6 +778,9 @@ struct HoursWindow: View {
                 Text("Total \(durText(model.windowSeconds()))").font(.system(size: 13, weight: .semibold)).foregroundColor(Gruv.yellow)
                 Button { model.copyMonth(windowed: true) } label: { Label("Copy", systemImage: "doc.on.doc").font(.system(size: 12)) }
                     .buttonStyle(.plain).foregroundColor(Gruv.fg2).help("Copy what is shown for Severa")
+                Button { tldr() } label: { Label(summarizing ? "Thinking…" : "TL;DR", systemImage: "sparkles").font(.system(size: 12)) }
+                    .buttonStyle(.plain).foregroundColor(summarizing ? Gruv.fg4 : Gruv.fg2).disabled(summarizing)
+                    .help("What is shown, sorted into themes by the local model, written to Scratch")
             }
             HStack(spacing: 8) {
                 Picker("", selection: $model.projectFilter) {
@@ -818,6 +822,17 @@ struct HoursWindow: View {
         .frame(minWidth: 520, minHeight: 420)
     }
 
+    /// Themes table + one-liner for what the window shows, added to the end of Scratch (HoursSummary.swift).
+    private func tldr() {
+        summarizing = true
+        let period = model.allMonths ? "All time" : hoursMonthFmt.string(from: model.month)
+        let project = model.projectFilter, entries = model.windowEntries()
+        Task {
+            let text = await HoursSummary.make(period: period, project: project, entries: entries)
+            await MainActor.run { summarizing = false; ScratchWindowController.shared.append(text) }
+        }
+    }
+
     private var empty: some View {
         Text(model.allMonths ? "No entries" : "No entries this month").foregroundColor(Gruv.fg4).padding(.top, 30)
     }
@@ -836,7 +851,7 @@ struct HoursWindow: View {
             }.buttonStyle(.plain).help("Copy task text")
             Text((model.allMonths ? hoursDayYFmt : hoursDayFmt).string(from: g.day)).font(.system(size: 12, design: .monospaced)).foregroundColor(Gruv.fg4)
                 .frame(width: model.allMonths ? 62 : 42, alignment: .leading)
-            Text(g.task.isEmpty ? "—" : g.task).foregroundColor(Gruv.fg1).textSelection(.enabled)
+            Text(g.task.isEmpty ? "—" : g.task).foregroundColor(Gruv.fg1)   // not selectable: selectable text was drawn upside down twice (2026-12-01); the button copies it
             Spacer()
             Text(decimalHours(g.seconds) + " h").font(.system(size: 12, weight: .medium, design: .monospaced)).foregroundColor(Gruv.fg2)
         }

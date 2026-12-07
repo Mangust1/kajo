@@ -41,7 +41,10 @@ final class VPNModel: ObservableObject {
     @Published var tailscaleIP = ""
     @Published var tailscaleBusy = false
 
-    private static let tsBin = "/opt/homebrew/bin/tailscale"
+    // The app's CLI talks to the app's network extension; the Homebrew binary only finds its own
+    // (userspace) daemon.
+    private static let tsBin = ["/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/opt/homebrew/bin/tailscale"]
+        .first { FileManager.default.isExecutableFile(atPath: $0) } ?? "/opt/homebrew/bin/tailscale"
     private var timer: Timer?
     var entries: [VPNEntry] { [twingate, nordvpn] }
     var anyActive: Bool { twingate.active || openvpnUp || nordvpn.active || tailscaleUp }
@@ -131,15 +134,24 @@ final class VPNModel: ObservableObject {
         shell(tsBin, args)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     }
 
+    // Tailscale (home) and OpenVPN (work) are exclusive: turning one on drops the other first.
+    // The OpenVPN full tunnel would otherwise swallow Tailscale's control traffic, and vice versa.
     func toggleTailscale() {
         tailscaleBusy = true
         let goingUp = !tailscaleUp
+        let dropOpenVPN = goingUp && openvpnUp
+        let (bin, profile) = (vpnBin, openvpnProfile)
+        if dropOpenVPN { openvpnBusy = true }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            if dropOpenVPN { _ = shell(bin, ["down", profile]); Thread.sleep(forTimeInterval: 1) }
             // --accept-dns=false: never let Tailscale hijack DNS via MagicDNS
             // (100.100.100.100), which broke Google/Anthropic resolution.
-            _ = Self.runTS(goingUp ? ["up", "--accept-dns=false"] : ["down"])
+            // `set`, not a flag on `up`: `up --accept-dns=false` is refused as soon as any
+            // other non-default setting exists (e.g. accept-routes), and the toggle did nothing.
+            if goingUp { _ = Self.runTS(["set", "--accept-dns=false"]) }
+            _ = Self.runTS([goingUp ? "up" : "down"])
             Thread.sleep(forTimeInterval: 0.6)                 // let the interface settle
-            DispatchQueue.main.async { self?.tailscaleBusy = false; self?.refresh() }
+            DispatchQueue.main.async { self?.tailscaleBusy = false; self?.openvpnBusy = false; self?.refresh() }
         }
     }
 
@@ -148,11 +160,14 @@ final class VPNModel: ObservableObject {
     func toggleOpenVPN() {
         openvpnBusy = true
         let goingUp = !openvpnUp
+        let dropTailscale = goingUp && tailscaleUp
         let (bin, profile) = (vpnBin, openvpnProfile)
+        if dropTailscale { tailscaleBusy = true }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            if dropTailscale { _ = Self.runTS(["down"]); Thread.sleep(forTimeInterval: 1) }
             _ = shell(bin, [goingUp ? "connect" : "down", profile])
             Thread.sleep(forTimeInterval: 0.6)
-            DispatchQueue.main.async { self?.openvpnBusy = false; self?.refresh() }
+            DispatchQueue.main.async { self?.openvpnBusy = false; self?.tailscaleBusy = false; self?.refresh() }
         }
     }
 }

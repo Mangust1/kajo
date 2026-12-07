@@ -142,6 +142,20 @@ final class ScratchWindowController: NSObject, NSWindowDelegate, NSTextViewDeleg
         show()
     }
 
+    /// Adds text at the end, after a blank line, opens Scratch and scrolls to it (the Hours TL;DR).
+    /// An insert like typing: Cmd+Z takes it back, and the usual save follows.
+    func append(_ text: String) {
+        show()
+        guard let tv = textView else { return }
+        let old = tv.string as NSString
+        let lead = old.length == 0 ? "" : (old.hasSuffix("\n\n") ? "" : (old.hasSuffix("\n") ? "\n" : "\n\n"))
+        let at = old.length + (lead as NSString).length
+        tv.insertText(lead + text + "\n", replacementRange: NSRange(location: old.length, length: 0))
+        tv.setSelectedRange(NSRange(location: at, length: 0))
+        // after the drop animation: at the 2 pt sliver there is nothing to scroll
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { tv.scrollRangeToVisible(NSRange(location: at, length: (text as NSString).length)) }
+    }
+
     /// Same rule as PanelController.screenUnderMouse(): the display the user is looking at.
     private func screenUnderMouse() -> NSScreen? {
         let mouse = NSEvent.mouseLocation

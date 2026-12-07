@@ -1,1 +1,1 @@
-{ "omlxURL": "http://127.0.0.1:8000" }
+{ "omlxURL": "http://127.0.0.1:8000", "summaryModel": "gemma-4-26b-a4b-it-4bit" }

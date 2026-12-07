@@ -153,9 +153,10 @@ let configFiles: [ConfigFile] = [
         }
         """),
     ConfigFile(name: "ai.json", title: "AI", symbol: "sparkles", secret: false,
-        blurb: "Base URL of your local oMLX server.",
-        fields: [ Field(key: "omlxURL", label: "oMLX URL", kind: .text("http://127.0.0.1:8000")) ],
-        template: #"{ "omlxURL": "http://127.0.0.1:8000" }"#),
+        blurb: "Base URL of your local oMLX server, and the model that writes the Hours TL;DR.",
+        fields: [ Field(key: "omlxURL", label: "oMLX URL", kind: .text("http://127.0.0.1:8000")),
+                  Field(key: "summaryModel", label: "TL;DR model", kind: .text("gemma-4-26b-a4b-it-4bit")) ],
+        template: #"{ "omlxURL": "http://127.0.0.1:8000", "summaryModel": "gemma-4-26b-a4b-it-4bit" }"#),
     ConfigFile(name: "currency.json", title: "Currency", symbol: "dollarsign.arrow.circlepath", secret: false,
         blurb: "Currencies in the converter (code + flag emoji). EUR is the base and is always shown first. Any ISO code open.er-api.com serves (~160, incl. VND).",
         fields: [ Field(key: "currencies", label: "Currencies", kind: .currencies) ],

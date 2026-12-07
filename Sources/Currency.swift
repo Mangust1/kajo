@@ -78,6 +78,44 @@ final class CurrencyModel: ObservableObject {
     func set(_ code: String, _ v: Double) { if let r = rates[code], r > 0 { eur = v / r } }
 }
 
+// A typed or pasted amount in any common notation: "3.632.727,00", "3,632,727.00",
+// "3 632 727,00", "250.000", "1,5". Both separators present → the last one is the
+// decimal mark. One kind repeated → grouping. One separator alone → decimal, unless
+// it is not this Mac's decimal mark and exactly three digits follow ("250.000" → 250000).
+func parseAmount(_ raw: String, decimalMark: String = Locale.current.decimalSeparator ?? ",") -> Double? {
+    var s = raw.filter { !$0.isWhitespace && $0 != "'" && $0 != "\u{2019}" }
+    let dots = s.filter { $0 == "." }.count, commas = s.filter { $0 == "," }.count
+    var decimal: Character?
+    if dots > 0 && commas > 0 {
+        decimal = s.lastIndex(of: ".")! > s.lastIndex(of: ",")! ? "." : ","
+    } else if dots + commas == 1 {
+        let sep: Character = dots == 1 ? "." : ","
+        let after = s.distance(from: s.firstIndex(of: sep)!, to: s.endIndex) - 1
+        if String(sep) == decimalMark || after != 3 { decimal = sep }
+    }
+    if let d = decimal, let i = s.lastIndex(of: d) {
+        s = s[..<i].filter { $0 != "." && $0 != "," } + "." + s[s.index(after: i)...]
+    } else {
+        s.removeAll { $0 == "." || $0 == "," }
+    }
+    return Double(s)
+}
+
+#if DEBUG
+func _parseAmountSelfCheck() {
+    assert(parseAmount("3.632.727,00", decimalMark: ",") == 3632727)
+    assert(parseAmount("3,632,727.50", decimalMark: ",") == 3632727.5)
+    assert(parseAmount("3\u{a0}632\u{202f}727,25", decimalMark: ",") == 3632727.25)
+    assert(parseAmount("250.000", decimalMark: ",") == 250000)
+    assert(parseAmount("1,500", decimalMark: ",") == 1.5)
+    assert(parseAmount("1,500", decimalMark: ".") == 1500)
+    assert(parseAmount("1.5", decimalMark: ",") == 1.5)
+    assert(parseAmount("1.234.567", decimalMark: ",") == 1234567)
+    assert(parseAmount("42", decimalMark: ",") == 42)
+    assert(parseAmount("abc", decimalMark: ",") == nil)
+}
+#endif
+
 // AppKit field: Tab + Shift-Tab both work in the borderless panel (SwiftUI
 // TextField only does forward), and parsing/formatting respects the locale
 // decimal separator (comma on a Finnish Mac).
@@ -137,9 +175,7 @@ struct CurrencyField: NSViewRepresentable {
         }
         func controlTextDidChange(_ note: Notification) {
             guard let tf = note.object as? NSTextField else { return }
-            if let n = CurrencyField.nf.number(from: tf.stringValue) {
-                onChange(n.doubleValue)
-            }
+            if let v = parseAmount(tf.stringValue) { onChange(v) }
         }
         func control(_ c: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
             if sel == #selector(NSResponder.insertBacktab(_:)) {

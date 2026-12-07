@@ -20,6 +20,8 @@ import QuartzCore            // CADisplayLink — vsync-synced panel animation
 MainActor.assumeIsolated { _severaBuildSelfCheck() }   // -DDEBUG builds (make dev / make check) assert the usage→project grouping first
 _spotifyLinkSelfCheck()                                  // and the Music tab's pasted-link parser
 _cleanCommandSelfCheck()                                 // and the clipboard command cleaner
+_parseAmountSelfCheck()                                  // and the Currency tab's amount parser
+_hoursSummarySelfCheck()                                 // and the Hours TL;DR's reply reading and table
 #endif
 
 // Self-check / scripting: `Kajo --clean-url <url>` prints the cleaned URL and exits.
