@@ -8,7 +8,7 @@ DEV_APP  := Kajo Dev.app
 VIEWER   := Kajo Viewer.app
 VERSION  := $(shell /usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" Info.plist)
 
-.PHONY: build viewer run install reload dev check clean distclean
+.PHONY: build viewer run install reload dev check clean distclean dmg notarize
 
 # Sign every build with a stable self-signed identity so macOS TCC grants
 # (Spotify automation, Bluetooth, Location) persist across rebuilds.
@@ -86,6 +86,40 @@ dev:
 check:
 	$(SWIFT_BUILD) -c debug
 	@.build/debug/Kajo --clean-url "https://example.com/?utm_source=x" >/dev/null && echo "check OK"
+
+# Release DMG: copies of the two bundles in dist/, re-signed with a Developer ID identity and
+# the hardened runtime. The repo bundles keep the local SIGN_ID signature (TCC grants stay put).
+# DIST_ID, not SIGN_ID: `dmg` depends on `build`, and SIGN_ID set on the command line would
+# re-sign the local build too. Override: make dmg DIST_ID="Developer ID Application: …"
+DIST_ID        ?= $(shell security find-identity -v -p codesigning | grep -o '"Developer ID Application: [^"]*"' | head -1 | tr -d '"')
+NOTARY_PROFILE ?= kajo-notary
+DIST           := dist
+DMG            := $(DIST)/Kajo-$(VERSION).dmg
+DIST_SIGN       = codesign --force --options runtime --timestamp --sign "$(DIST_ID)"
+
+dmg: build
+	@[ -n "$(DIST_ID)" ] || { echo "dmg: no 'Developer ID Application' identity in the keychain (or set DIST_ID=…)"; exit 1; }
+	@rm -rf $(DIST)/root $(DMG) && mkdir -p $(DIST)/root
+	@ditto $(BUNDLE) $(DIST)/root/$(BUNDLE) && ditto "$(VIEWER)" "$(DIST)/root/$(VIEWER)"
+	@# Inner code first. Today both bundles hold only the main executable (SwiftTerm links
+	@# statically); this signs anything a later change adds under Frameworks/ or Helpers/.
+	@for f in $(DIST)/root/*.app/Contents/Frameworks/* $(DIST)/root/*.app/Contents/Helpers/*; do \
+	  if [ -e "$$f" ]; then $(DIST_SIGN) "$$f" || exit 1; fi; done
+	$(DIST_SIGN) --entitlements Kajo.entitlements $(DIST)/root/$(BUNDLE)
+	$(DIST_SIGN) "$(DIST)/root/$(VIEWER)"
+	codesign --verify --strict --deep --verbose=2 $(DIST)/root/$(BUNDLE) "$(DIST)/root/$(VIEWER)"
+	@ln -s /Applications $(DIST)/root/Applications
+	hdiutil create -volname "Kajo $(VERSION)" -srcfolder $(DIST)/root -fs HFS+ -format UDZO -ov $(DMG)
+	codesign --force --timestamp --sign "$(DIST_ID)" $(DMG)
+	@echo "[dmg] $(DMG) signed with '$(DIST_ID)' — next: make notarize"
+
+# Needs a notarytool keychain profile (stored once by the user, see README → Building a release).
+notarize:
+	@[ -f $(DMG) ] || { echo "notarize: $(DMG) missing, run make dmg first"; exit 1; }
+	@xcrun notarytool history --keychain-profile $(NOTARY_PROFILE) >/dev/null 2>&1 || { echo "notarize: profile '$(NOTARY_PROFILE)' missing or unusable; run: xcrun notarytool store-credentials $(NOTARY_PROFILE) --apple-id <id> --team-id <team>"; exit 1; }
+	xcrun notarytool submit $(DMG) --keychain-profile $(NOTARY_PROFILE) --wait
+	xcrun stapler staple $(DMG)
+	spctl -a -vv -t open --context context:primary-signature $(DMG)
 
 clean:
 	@rm -rf $(BUNDLE) "$(DEV_APP)" "$(VIEWER)" .check

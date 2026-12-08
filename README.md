@@ -127,6 +127,20 @@ open "kajo://scratch"           # toggle the scratch notepad that drops from the
 - **Personalize:** edit `worldCities` and the home timezone in `Sources/Calendar.swift`.
 - **Optional configs:** `~/.config/kajo/{unifi,ha,pi}.json` (mode 600). Absent = that tab shows "No config".
 
+## Install from a release
+
+A release DMG holds `Kajo.app`, `Kajo Viewer.app` and an `Applications` link: open it and drag both apps across. When it was built with a Developer ID (below), the apps are signed with the hardened runtime and the DMG is notarised and stapled, so Gatekeeper opens it without warnings. Building from source with `make install` remains the other route.
+
+## Building a release
+
+```sh
+make dmg        # make build, then signed copies in dist/ → dist/Kajo-<version>.dmg
+make notarize   # submit to Apple, wait, staple, check with spctl
+```
+
+- **`make dmg`** re-signs *copies* of the two bundles with the first `Developer ID Application` identity in the keychain (`DIST_ID="…"` picks another), the hardened runtime, a secure timestamp and `Kajo.entitlements` (Apple Events, Calendars, Location). The bundles in the repo and `make install` keep the local `SIGN_ID` signature.
+- **`make notarize`** needs a notarytool keychain profile, stored once: `xcrun notarytool store-credentials kajo-notary --apple-id <id> --team-id <team>` (an app-specific password; another name via `NOTARY_PROFILE=`).
+
 ## Spotify without the desktop app
 
 The Spotify desktop app is a Chromium shell, and its renderer processes keep using CPU (and battery) even while it only plays music in the background. With `"musicSource": "spotifyd"` the Now Playing tab works without it: **Spotify Soloist**, Spotify's official headless Connect client, plays the audio as a **Spotify Connect device**, Kajo reads what's playing from a state file that a small bridge script writes, and every control goes through the **Spotify Web API**. Spotify.app is never scripted or launched in this mode. Connect playback and the Web API player calls need Spotify Premium.

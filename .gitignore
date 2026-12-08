@@ -5,6 +5,7 @@
 # build artifacts
 Kajo.app/
 Kajo Dev.app/
+dist/
 
 # self-check build
 .check/

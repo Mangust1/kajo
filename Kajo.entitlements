@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Hardened-runtime entitlements for the Developer ID build (`make dmg`) of Kajo.app.
+     The runtime denies these resources without the matching key; the Info.plist usage
+     strings are still what macOS shows in the prompt. Kajo Viewer.app is signed without
+     entitlements (it only opens text files). `make build` does not use this file. -->
+<plist version="1.0">
+<dict>
+	<!-- Music.swift (Spotify / Music via osascript), System.swift (Finder empty trash) -->
+	<key>com.apple.security.automation.apple-events</key>
+	<true/>
+	<!-- Calendar.swift: EKEventStore -->
+	<key>com.apple.security.personal-information.calendars</key>
+	<true/>
+	<!-- App.swift: CLLocationManager; Network.swift: CoreWLAN SSID and scans need Location -->
+	<key>com.apple.security.personal-information.location</key>
+	<true/>
+</dict>
+</plist>
