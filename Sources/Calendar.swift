@@ -34,22 +34,16 @@ let calendarCfg: [String: Any] = {
     return j
 }()
 
-let homeTZ = (calendarCfg["homeTimezone"] as? String).flatMap(TimeZone.init(identifier:))
-    ?? TimeZone(identifier: "Europe/Helsinki") ?? .current
+let homeTZ = (calendarCfg["homeTimezone"] as? String).flatMap(TimeZone.init(identifier:)) ?? .current   // unset = the Mac's own zone
 
+// No built-in cities: the list comes only from calendar.json (Settings › Calendar). Empty = the tab says so.
 let worldCities: [WorldCity] = {
-    let defaults = [
-        WorldCity(name: "Helsinki",     tzID: "Europe/Helsinki",   lat: 60.1699, lon: 24.9384),
-        WorldCity(name: "Kuala Lumpur", tzID: "Asia/Kuala_Lumpur", lat:  3.1390, lon: 101.6869),
-        WorldCity(name: "Málaga",       tzID: "Europe/Madrid",     lat: 36.7213, lon: -4.4214),
-    ]
-    guard let arr = calendarCfg["cities"] as? [[String: Any]] else { return defaults }
-    let parsed = arr.compactMap { d -> WorldCity? in
+    guard let arr = calendarCfg["cities"] as? [[String: Any]] else { return [] }
+    return arr.compactMap { d -> WorldCity? in
         guard let n = d["name"] as? String, let tz = d["tz"] as? String, TimeZone(identifier: tz) != nil,  // a typo'd zone is skipped, not a crash loop
               let la = d["lat"] as? Double, let lo = d["lon"] as? Double else { return nil }
         return WorldCity(name: n, tzID: tz, lat: la, lon: lo)
     }
-    return parsed.isEmpty ? defaults : parsed
 }()
 
 // MARK: - Weather (Open-Meteo, no API key — one request for all clock cities)
@@ -68,6 +62,7 @@ final class WeatherModel: ObservableObject {
 
     func refresh() {
         // Weather changes slowly — refetch at most every 10 min (always on first load).
+        guard !worldCities.isEmpty else { return }
         guard byCity.isEmpty || Date().timeIntervalSince(lastFetch) > 600 else { return }
         let lats = worldCities.map { String($0.lat) }.joined(separator: ",")
         let lons = worldCities.map { String($0.lon) }.joined(separator: ",")
@@ -324,6 +319,14 @@ struct WorldClocksView: View {
         TimelineView(.periodic(from: Date(), by: 1)) { ctx in
             VStack(spacing: 14) {
                 ForEach(worldCities) { row($0, now: ctx.date) }
+                if worldCities.isEmpty {
+                    HStack {
+                        hint("No cities yet", "Add world-clock cities in Settings › Calendar.")
+                        Spacer()
+                        Button("Open Settings") { ConfigWindowController.shared.show() }
+                            .buttonStyle(.plain).foregroundStyle(Gruv.blue)
+                    }
+                }
             }
         }
     }

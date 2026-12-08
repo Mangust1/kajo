@@ -58,7 +58,7 @@ open "kajo://scratch"           # toggle the scratch notepad that drops from the
 - **Signing:** the Makefile signs with `SIGN_ID := Kajo Self-Signed`. Create your own cert by that name, or set `SIGN_ID := -` for ad-hoc signing.
 - **Open it:** wire `open 'kajo://tab/<name>'` to a hotkey, a [sketchybar](https://github.com/FelixKratz/SketchyBar) item, or add a menu-bar button. Re-firing the same tab toggles it closed; click outside or press `Esc` to dismiss.
 - **Hotkeys:** `raycast-scripts/` holds ready-made Raycast Script Commands (`kajo-music.sh`, `kajo-hours.sh`, `kajo-clipboard.sh`, `kajo-terminal.sh`, `kajo-scratch.sh`, …); add the folder under Raycast → Script Commands and bind keys.
-- **Personalize:** edit `worldCities` and the home timezone in `Sources/Calendar.swift`.
+- **Personalize:** add your world-clock cities and home timezone in Settings › Calendar (`calendar.json`). Nothing is built in: with no cities the tab shows a hint, and the home timezone defaults to the Mac's own.
 - **Optional configs:** `~/.config/kajo/{unifi,ha,pi}.json` (mode 600). Absent = that tab shows "No config".
 
 ## Building a release
@@ -113,7 +113,8 @@ Known limits:
 
 ## Status
 
-Current: **v0.51.0**. Recent:
+Current: **v0.51.1**. Recent:
+- **v0.51.1** — no built-in world-clock cities or home timezone any more: cities come only from Settings › Calendar (an empty list shows a hint), and the home timezone defaults to the Mac's own.
 
 - **v0.51.0** — Kajo asks GitHub once a day whether a newer release exists and, if so, shows a row at the bottom of the panel with a link to the release page (× skips that version). `"updateCheck": false` in `config.json` turns it off.
 - **v0.50.5** — VPN tab: the Tailscale switch works again when Tailscale has other non-default settings (accept-routes, for example). `tailscale up --accept-dns=false` is refused in that case, so the DNS setting is now applied with `tailscale set` and followed by a plain `up`.
