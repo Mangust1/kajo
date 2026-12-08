@@ -32,79 +32,13 @@ A Noctalia-inspired drop-down control center for macOS: **one translucent, Gruvb
 
 ---
 
-## 🟢 Install it with Claude Code (copy-paste this)
+## Install
 
-Open this folder in [Claude Code](https://claude.com/claude-code) and paste the prompt below. It tells Claude exactly how to build, sign, launch, and personalize Kajo on **your** Mac — adapting to what you have installed and which services you actually run.
+Download the latest `Kajo-<version>.dmg` from the [releases page](https://github.com/Mangust1/kajo/releases/latest), open it and drag `Kajo.app` and `Kajo Viewer.app` to Applications. Requires macOS 14 or newer on Apple silicon. The apps are signed with a Developer ID and the DMG is notarised, so Gatekeeper opens it without warnings. Kajo tells you when a newer release is out; updating is the same drag, and settings in `~/.config/kajo/` are kept.
 
-````text
-You're helping me install "Kajo", a SwiftUI/AppKit macOS menu-tool
-that lives in this repo (Sources/*.swift — one file per tab plus Theme/Config/Panel/App
-infra; built with `swift build` via the Makefile — Package.swift, SwiftTerm is the only
-dependency, no Xcode project). It's the original author's personal control-center, so part of your job
-is to make it work on MY Mac and strip out anything hardwired to them. Read
-the Sources/*.swift files (start with main.swift + Panel.swift), the Makefile, and Info.plist first, then walk me through this,
-asking me before anything that needs my input. Explain trade-offs; don't assume I
-have the author's home-lab.
+Then open it from the menu-bar icon, or wire `open 'kajo://tab/<name>'` to a hotkey. `open "kajo://config"` opens Settings.
 
-1. PREREQS — verify macOS 14+, that `xcode-select -p` works (Xcode Command Line
-   Tools; offer to run `xcode-select --install` if not), and `make`. `blueutil`
-   (via Homebrew) is optional, only for Bluetooth connect/disconnect in the Sound tab.
-
-2. CODE SIGNING — the Makefile signs with a cert named "Kajo Self-Signed" that
-   exists only in the AUTHOR's keychain. I don't have it, so pick one:
-   (a) Recommended: create a fresh self-signed code-signing cert named exactly
-       "Kajo Self-Signed" in MY login keychain (openssl → `security import` →
-       `security add-trusted-cert -p codeSign`). This keeps macOS privacy
-       permissions (TCC) granted across rebuilds.
-   (b) Simpler: change the Makefile's SIGN_ID to ad-hoc signing ("-"). Works, but
-       I'll have to re-approve permission prompts after each rebuild.
-   Set it up, then `make install` (builds + copies to /Applications + registers
-   the kajo:// URL scheme). Confirm /Applications/Kajo.app exists.
-
-3. A WAY TO OPEN IT — the built-in menu-bar icon (▦) is on by default; beyond that the app is
-   summoned via `kajo://tab/<name>` URLs. Ask me how I want to trigger it and set it
-   up:
-   - If I run [sketchybar](https://github.com/FelixKratz/SketchyBar): add click_scripts like `open 'kajo://tab/calendar'`.
-   - Otherwise, offer me a choice and implement it: a global hotkey (skhd /
-     Hammerspoon / Raycast / macOS Shortcuts), OR add a small NSStatusItem menu-bar
-     button (in App.swift) that toggles the panel (good default for a normal
-     user — implement it cleanly if I pick this).
-
-4. PERSONALIZE — in Sources/Calendar.swift, replace the hardcoded `worldCities`
-   (currently Helsinki / Kuala Lumpur / Málaga) with MY cities: name, IANA timezone,
-   latitude, longitude (weather uses Open-Meteo, no API key). Also update the `home`
-   timezone in WorldClocksView. Rebuild + reinstall.
-
-5. CONFIGURE THE OPTIONAL TABS — all live in ~/.config/kajo/*.json (mode 600) and
-   are skippable; an unconfigured tab just shows "No config". Ask which of these I
-   actually use and set up only those:
-   - UniFi  → unifi.json {host, username, password, site}  (local UniFi account)
-   - Home   → ha.json {url, token, entities:[...]}          (Home Assistant)
-   - Pi     → pi.json {local:"http://<my-pi-ip>:9099/health"}  (needs the
-              kajo-health container running on my Pi — only if the author shared
-              that folder too).
-   - AI     → expects a local oMLX server at 127.0.0.1:8000.
-   IMPORTANT: any `remote` / CloudFront / S3 / token values you see in examples or
-   in a pi.json point at the AUTHOR's personal AWS account — DO NOT reuse them. Omit
-   `remote` entirely unless I provision my own.
-
-6. FIRST-RUN PERMISSIONS — tell me to approve the macOS prompts as I open tabs:
-   Bluetooth, Location (for Wi-Fi scanning), Calendar (Upcoming events), and
-   Automation/Spotify (Now Playing). The Network tab's "Wi-Fi priority" toggle needs
-   a sudoers rule (/etc/sudoers.d/kajo-networksetup) — only add it if I want the
-   silent toggle; otherwise leave it out.
-
-7. OPTIONAL always-on — offer to create a LaunchAgent
-   (~/Library/LaunchAgents/<id>.plist, RunAtLoad) pointing at
-   /Applications/Kajo.app. Not required — opening a kajo:// URL launches it on demand.
-
-8. VERIFY — open each universal tab (`open kajo://tab/calendar`, etc.), confirm the
-   app stays alive, and tell me plainly which tabs are empty and why.
-````
-
----
-
-## Manual quickstart (if you'd rather not use Claude)
+## Build from source
 
 ```sh
 # 1. build (see signing note below) and install
@@ -126,10 +60,6 @@ open "kajo://scratch"           # toggle the scratch notepad that drops from the
 - **Hotkeys:** `raycast-scripts/` holds ready-made Raycast Script Commands (`kajo-music.sh`, `kajo-hours.sh`, `kajo-clipboard.sh`, `kajo-terminal.sh`, `kajo-scratch.sh`, …); add the folder under Raycast → Script Commands and bind keys.
 - **Personalize:** edit `worldCities` and the home timezone in `Sources/Calendar.swift`.
 - **Optional configs:** `~/.config/kajo/{unifi,ha,pi}.json` (mode 600). Absent = that tab shows "No config".
-
-## Install from a release
-
-A release DMG holds `Kajo.app`, `Kajo Viewer.app` and an `Applications` link: open it and drag both apps across. When it was built with a Developer ID (below), the apps are signed with the hardened runtime and the DMG is notarised and stapled, so Gatekeeper opens it without warnings. Building from source with `make install` remains the other route.
 
 ## Building a release
 
