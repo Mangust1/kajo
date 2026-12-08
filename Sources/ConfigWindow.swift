@@ -42,6 +42,7 @@ struct Field: Identifiable {
     let label: String
     let kind: FieldKind
     var onlyIf: (key: String, value: String)? = nil   // shown only while that key holds that value (missing = "")
+    var on: Bool = false   // toggles: what the switch shows while the key is missing (must match the code's default)
     var id: String { key }
 }
 
@@ -78,11 +79,12 @@ let noConfigTabs: [PlaceholderTab] = [
 
 let configFiles: [ConfigFile] = [
     ConfigFile(name: "config.json", title: "General", symbol: "slider.horizontal.3", secret: false,
-        blurb: "Which tabs are enabled, the menu-bar icon, the hover peek from the notch and the island ears. Omit the file → all tabs.",
+        blurb: "Which tabs are enabled, the menu-bar icon, the hover peek from the notch, the island ears and the daily new-version check. Omit the file → all tabs.",
         fields: [
-            Field(key: "menuBarIcon", label: "Menu-bar icon", kind: .toggle),
-            Field(key: "notchHover", label: "Expand from the notch on hover", kind: .toggle),
-            Field(key: "islandEars", label: "Hours + now playing beside the notch", kind: .toggle),
+            Field(key: "menuBarIcon", label: "Menu-bar icon", kind: .toggle, on: true),
+            Field(key: "notchHover", label: "Expand from the notch on hover", kind: .toggle, on: true),
+            Field(key: "islandEars", label: "Hours + now playing beside the notch", kind: .toggle, on: true),
+            Field(key: "updateCheck", label: "Check for new versions (asks GitHub once a day)", kind: .toggle, on: true),
             Field(key: "enabledModules", label: "Enabled tabs", kind: .modules),
         ],
         template: """
@@ -90,7 +92,8 @@ let configFiles: [ConfigFile] = [
           "enabledModules": [\(Tab.allCases.map { "\"\($0.rawValue)\"" }.joined(separator: ", "))],
           "menuBarIcon": true,
           "notchHover": true,
-          "islandEars": true
+          "islandEars": true,
+          "updateCheck": true
         }
         """),
     ConfigFile(name: "config.json", title: "Now Playing", symbol: "music.note", secret: false,
@@ -300,8 +303,8 @@ final class ConfigModel: ObservableObject {
     var jsonValid: Bool { parseJSON(text) != nil }
 
     // MARK: field bindings
-    func boolBinding(_ k: String) -> Binding<Bool> {
-        Binding(get: { self.value[k] as? Bool ?? false }, set: { self.value[k] = $0 })
+    func boolBinding(_ k: String, missing: Bool = false) -> Binding<Bool> {
+        Binding(get: { self.value[k] as? Bool ?? missing }, set: { self.value[k] = $0 })
     }
     func stringBinding(_ k: String) -> Binding<String> {
         Binding(get: { self.value[k] as? String ?? "" }, set: { self.value[k] = $0 })
@@ -499,6 +502,10 @@ struct ConfigView: View {
             Text(model.selected.blurb).font(.caption).foregroundStyle(Gruv.gray)
                 .fixedSize(horizontal: false, vertical: true)
             if let h = model.selected.help { helpLink(h) }
+            if model.selected.title == "General" {   // the running version, app-wide so it lives here
+                Text("Kajo \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?")")
+                    .font(.caption).foregroundStyle(Gruv.fg4).textSelection(.enabled)
+            }
 
             if model.mode == .form {
                 ScrollView { ConfigForm(model: model).padding(.trailing, 6) }
@@ -577,7 +584,7 @@ struct ConfigForm: View {
                 .background(RoundedRectangle(cornerRadius: 8).fill(Gruv.bg0.opacity(0.6)))
             }
         case .toggle:
-            Toggle(isOn: model.boolBinding(f.key)) { Text(f.label).foregroundStyle(Gruv.fg1) }
+            Toggle(isOn: model.boolBinding(f.key, missing: f.on)) { Text(f.label).foregroundStyle(Gruv.fg1) }
                 .toggleStyle(.switch).tint(Gruv.green)
         case .text(let ph):
             labeled(f.label) { TextField(ph, text: model.stringBinding(f.key)).textFieldStyle(.roundedBorder) }

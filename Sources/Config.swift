@@ -68,7 +68,7 @@ enum Tab: String, CaseIterable, Identifiable {
     }
 }
 
-// config.json (optional): { "enabledModules": ["calendar",…], "menuBarIcon": true, "notchHover": true, "islandEars": true }
+// config.json (optional): { "enabledModules": ["calendar",…], "menuBarIcon": true, "notchHover": true, "islandEars": true, "updateCheck": true }
 // "enabledModules" uses the same names as kajo://tab/<name>.
 let appConfig: [String: Any] = {
     guard let d = try? Data(contentsOf: URL(fileURLWithPath: kajoConfigDir + "/config.json")),

@@ -22,6 +22,7 @@ _spotifyLinkSelfCheck()                                  // and the Music tab's 
 _cleanCommandSelfCheck()                                 // and the clipboard command cleaner
 _parseAmountSelfCheck()                                  // and the Currency tab's amount parser
 _hoursSummarySelfCheck()                                 // and the Hours TL;DR's reply reading and table
+_updateVersionSelfCheck()                                // and the release version comparison
 #endif
 
 // Self-check / scripting: `Kajo --clean-url <url>` prints the cleaned URL and exits.

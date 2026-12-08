@@ -183,8 +183,9 @@ Known limits:
 
 ## Status
 
-Current: **v0.50.5**. Recent:
+Current: **v0.51.0**. Recent:
 
+- **v0.51.0** — Kajo asks GitHub once a day whether a newer release exists and, if so, shows a row at the bottom of the panel with a link to the release page (× skips that version). `"updateCheck": false` in `config.json` turns it off.
 - **v0.50.5** — VPN tab: the Tailscale switch works again when Tailscale has other non-default settings (accept-routes, for example). `tailscale up --accept-dns=false` is refused in that case, so the DNS setting is now applied with `tailscale set` and followed by a plain `up`.
 - **v0.50** — VPN tab: Tailscale and OpenVPN are exclusive, turning one on turns the other off first. Kajo prefers the Tailscale app's own CLI over the Homebrew one. Hours window: **TL;DR** sorts what is shown into themes with the local model (`summaryModel` in `ai.json`) and writes a table to Scratch; Kajo adds up the hours itself.
 - **v0.49.3** — Currency: amounts can be typed or pasted in any common notation (`3.632.727,00`, `3,632,727.00`, `250.000`, `1,5`).

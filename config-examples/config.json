@@ -3,6 +3,7 @@
   "menuBarIcon": true,
   "notchHover": true,
   "islandEars": true,
+  "updateCheck": true,
   "scratchFontSize": 13,
   "scratchSize": [1300, 660],
   "berylSSID": "",

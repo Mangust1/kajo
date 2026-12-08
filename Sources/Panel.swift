@@ -42,6 +42,7 @@ struct PanelView: View {
     @ObservedObject var currency: CurrencyModel
     @ObservedObject var hours: HoursModel
     @ObservedObject var severa: SeveraModel
+    let update: UpdateModel
 
     var body: some View {
         HStack(spacing: 0) {
@@ -128,6 +129,8 @@ struct PanelView: View {
                 }
             }
             .clipped()
+
+            UpdateRow(model: update)   // bottom of the content column, only while a newer release is offered
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -609,6 +612,7 @@ final class PanelController {
     let claude = ClaudeStateModel()
     let severa = MainActor.assumeIsolated { SeveraModel() }   // app-lifetime: token + project cache survive tab switches
     let notch = NotchModel()
+    let update = UpdateModel()   // app-lifetime: daily GitHub release check (off with "updateCheck": false)
     private let panel: FloatingPanel
     private let tracker = HoverTracker()
     private var clickMonitor: Any?
@@ -641,7 +645,7 @@ final class PanelController {
         panel.appearance = NSAppearance(named: .darkAqua)
 
         let root = NotchRoot(notch: notch,
-                             panel: PanelView(state: state, weather: weather, events: events, timer: timer, nowPlaying: nowPlaying, sound: sound, bluetooth: bluetooth, power: power, network: network, unifi: unifi, vpn: vpn, ha: ha, pi: pi, ai: ai, system: system, memes: memes, clipboard: clipboard, currency: currency, hours: hours, severa: severa),
+                             panel: PanelView(state: state, weather: weather, events: events, timer: timer, nowPlaying: nowPlaying, sound: sound, bluetooth: bluetooth, power: power, network: network, unifi: unifi, vpn: vpn, ha: ha, pi: pi, ai: ai, system: system, memes: memes, clipboard: clipboard, currency: currency, hours: hours, severa: severa, update: update),
                              hours: hours, claude: claude, nowPlaying: nowPlaying,
                              pick: { [weak self] in self?.toggle(tab: $0) },   // ear or peek icon: open that tab; the same ear again closes
                              openTerminal: { NSWorkspace.shared.open(URL(string: "soppi://toggle")!) },   // the Claude panes live in Soppi now (Kajo's own terminal is dormant)
