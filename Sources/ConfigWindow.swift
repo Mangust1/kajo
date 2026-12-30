@@ -155,6 +155,11 @@ let configFiles: [ConfigFile] = [
           "nvimSocket": "/tmp/nvimsocket2"
         }
         """),
+    ConfigFile(name: "pomodoro.json", title: "Pomodoro", symbol: "hourglass", secret: false,
+        blurb: "The lines the pomodoro shows under the notch when a break or a work phase starts: one is picked at random. An empty list falls back to the built-in lines. Changes apply at the next switch.",
+        fields: [ Field(key: "break", label: "Break lines", kind: .stringList("Stand up.")),
+                  Field(key: "work", label: "Work lines", kind: .stringList("Back to it.")) ],
+        template: String(data: (try? JSONSerialization.data(withJSONObject: ["break": PomodoroModel.breakQuips, "work": PomodoroModel.workQuips], options: [.prettyPrinted, .sortedKeys])) ?? Data(), encoding: .utf8) ?? "{}"),
     ConfigFile(name: "ai.json", title: "AI", symbol: "sparkles", secret: false,
         blurb: "Base URL of your local oMLX server, and the model that writes the Hours TL;DR.",
         fields: [ Field(key: "omlxURL", label: "oMLX URL", kind: .text("http://127.0.0.1:8000")),

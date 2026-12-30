@@ -23,6 +23,7 @@ _cleanCommandSelfCheck()                                 // and the clipboard co
 _parseAmountSelfCheck()                                  // and the Currency tab's amount parser
 _hoursSummarySelfCheck()                                 // and the Hours TL;DR's reply reading and table
 _updateVersionSelfCheck()                                // and the release version comparison
+_pomodoroSelfCheck()                                     // and the pomodoro's phase switching
 #endif
 
 // Self-check / scripting: `Kajo --clean-url <url>` prints the cleaned URL and exits.

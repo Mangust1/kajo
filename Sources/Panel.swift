@@ -42,6 +42,7 @@ struct PanelView: View {
     @ObservedObject var currency: CurrencyModel
     @ObservedObject var hours: HoursModel
     @ObservedObject var severa: SeveraModel
+    let pomodoro: PomodoroModel
     let update: UpdateModel
 
     var body: some View {
@@ -104,7 +105,7 @@ struct PanelView: View {
                 case .memes:    MemesTab(model: memes)
                 case .clipboard: ClipboardTab(model: clipboard)
                 case .currency: CurrencyTab(model: currency)
-                case .hours:    HoursTab(model: hours, severa: severa)
+                case .hours:    HoursTab(model: hours, pomodoro: pomodoro, severa: severa)
                 }
             }
             .padding(.horizontal, 18)
@@ -351,6 +352,7 @@ struct NotchRoot: View {
     @ObservedObject var notch: NotchModel
     let panel: PanelView
     let hours: HoursModel
+    let pomodoro: PomodoroModel
     let claude: ClaudeStateModel
     let nowPlaying: NowPlayingModel
     let pick: (Tab) -> Void
@@ -400,7 +402,7 @@ struct NotchRoot: View {
     private var ears: some View {
         let fits = notch.notchWidth + 2 * max(notch.leftEar, notch.rightEar) <= NotchModel.panelSize.width
         return HStack(spacing: 0) {
-            LeftEar(hours: hours, claude: claude, on: notch.earsAllowed, tapHours: { pick(.hours) }, tapClaude: openTerminal)
+            LeftEar(hours: hours, pomodoro: pomodoro, claude: claude, on: notch.earsAllowed, tapHours: { pick(.hours) }, tapClaude: openTerminal)
                 .frame(width: notch.leftEar, alignment: .trailing).clipped()
             Color.clear.frame(width: notch.earGap)
             MusicEar(model: nowPlaying, on: notch.earsAllowed && notch.musicEar) { pick(.music) }
@@ -459,6 +461,7 @@ private func hhmm(_ s: TimeInterval) -> String {
 /// timer (task + elapsed), else today's total. Each part has its own click target.
 struct LeftEar: View {
     @ObservedObject var hours: HoursModel
+    @ObservedObject var pomodoro: PomodoroModel
     @ObservedObject var claude: ClaudeStateModel
     let on: Bool
     let tapHours: () -> Void
@@ -467,7 +470,8 @@ struct LeftEar: View {
     var body: some View {
         let showClaude = on && claude.active
         let showHours = on && (hours.running != nil || hours.todayTotal > 0)
-        if showClaude || showHours {
+        let showPomo = on && pomodoro.active
+        if showClaude || showHours || showPomo {
             HStack(spacing: 6) {
                 if showClaude {
                     ClaudeGlyph(model: claude)
@@ -480,8 +484,14 @@ struct LeftEar: View {
                         .contentShape(Rectangle())
                         .onTapGesture(perform: tapHours)
                 }
+                if showPomo {
+                    PomodoroCountdown(model: pomodoro)
+                        .font(.system(size: 12, weight: .medium).monospacedDigit())
+                        .contentShape(Rectangle())
+                        .onTapGesture(perform: tapHours)
+                }
             }
-            .ear(0, tap: showHours ? tapHours : tapClaude)   // padding taps go to the visible part
+            .ear(0, tap: showHours || showPomo ? tapHours : tapClaude)   // padding taps go to the visible part
         }
     }
 }
@@ -609,6 +619,7 @@ final class PanelController {
     let clipboard = ClipboardModel()
     let currency = CurrencyModel()
     let hours = HoursModel()
+    let pomodoro = PomodoroModel()   // app-lifetime: the Hours row and the left ear both observe it
     let claude = ClaudeStateModel()
     let severa = MainActor.assumeIsolated { SeveraModel() }   // app-lifetime: token + project cache survive tab switches
     let notch = NotchModel()
@@ -645,8 +656,8 @@ final class PanelController {
         panel.appearance = NSAppearance(named: .darkAqua)
 
         let root = NotchRoot(notch: notch,
-                             panel: PanelView(state: state, weather: weather, events: events, timer: timer, nowPlaying: nowPlaying, sound: sound, bluetooth: bluetooth, power: power, network: network, unifi: unifi, vpn: vpn, ha: ha, pi: pi, ai: ai, system: system, memes: memes, clipboard: clipboard, currency: currency, hours: hours, severa: severa, update: update),
-                             hours: hours, claude: claude, nowPlaying: nowPlaying,
+                             panel: PanelView(state: state, weather: weather, events: events, timer: timer, nowPlaying: nowPlaying, sound: sound, bluetooth: bluetooth, power: power, network: network, unifi: unifi, vpn: vpn, ha: ha, pi: pi, ai: ai, system: system, memes: memes, clipboard: clipboard, currency: currency, hours: hours, severa: severa, pomodoro: pomodoro, update: update),
+                             hours: hours, pomodoro: pomodoro, claude: claude, nowPlaying: nowPlaying,
                              pick: { [weak self] in self?.toggle(tab: $0) },   // ear or peek icon: open that tab; the same ear again closes
                              openTerminal: { NSWorkspace.shared.open(URL(string: "soppi://toggle")!) },   // the Claude panes live in Soppi now (Kajo's own terminal is dormant)
                              openScratch: { [weak self] in self?.collapse(); ScratchWindowController.shared.toggle() })
@@ -687,6 +698,9 @@ final class PanelController {
             .store(in: &cancellables)
 
         // Island ears: measured widths come back from SwiftUI; the music ear outlives a pause by 60 s.
+        hours.onTrackingChange = { [weak pomodoro] started in   // one-way: Hours → pomodoro auto mode (each side checks nothing else)
+            if started { pomodoro?.autoStart() } else { pomodoro?.autoStop() }
+        }
         notch.onEarsMeasured = { [weak self] w in   // async: never resize the window inside a SwiftUI update
             DispatchQueue.main.async { self?.setEars(w[0] ?? 0, w[1] ?? 0) }
         }

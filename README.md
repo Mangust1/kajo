@@ -113,7 +113,8 @@ Known limits:
 
 ## Status
 
-Current: **v0.51.1**. Recent:
+Current: **v0.52.0**. Recent:
+- **v0.52.0** — pomodoro on the Hours tab: work / break minutes, play/pause and stop, with the countdown in the tab and in the notch's left ear. At each switch a sound plays and a pill drops from under the notch with a random one-liner (editable in Settings › Pomodoro, `pomodoro.json`). It never touches the time entries; with *auto* on it starts with a task and stops with it.
 - **v0.51.1** — no built-in world-clock cities or home timezone any more: cities come only from Settings › Calendar (an empty list shows a hint), and the home timezone defaults to the Mac's own.
 
 - **v0.51.0** — Kajo asks GitHub once a day whether a newer release exists and, if so, shows a row at the bottom of the panel with a link to the release page (× skips that version). `"updateCheck": false` in `config.json` turns it off.

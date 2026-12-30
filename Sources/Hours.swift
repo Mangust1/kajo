@@ -112,6 +112,9 @@ final class HoursModel: ObservableObject {
     private let uploadsURL = URL(fileURLWithPath: kajoConfigDir + "/hours-uploads.json")
     private let legacyUploadsKey = "hours.uploads.v1"
     private var ticker: Timer?
+    /// Set by the owner (PanelController) to drive the pomodoro's auto mode: true = a task started,
+    /// false = the task was stopped. A resume's switch from one task to another reports only the start.
+    var onTrackingChange: ((Bool) -> Void)?
 
     static func bucketKey(_ day: Date, _ phaseGuid: String, _ wtGuid: String) -> String {
         "\(Int(hoursCal.startOfDay(for: day).timeIntervalSinceReferenceDate))|\(phaseGuid)|\(wtGuid)"
@@ -155,16 +158,19 @@ final class HoursModel: ObservableObject {
                                  workTypeGuid: draftPhase?.workTypeGuid, workTypeName: draftPhase?.workTypeName), at: 0)
         draft = ""
         save(); startTicker()
+        onTrackingChange?(true)
     }
-    func stop() {
-        guard let i = entries.firstIndex(where: { $0.end == nil }) else { return }
+    func stop() { if endRunning() { onTrackingChange?(false) } }
+    @discardableResult private func endRunning() -> Bool {
+        guard let i = entries.firstIndex(where: { $0.end == nil }) else { return false }
         entries[i].end = Date()
         if entries[i].seconds < 1 { entries.remove(at: i) }   // discard accidental taps
         save(); stopTicker()
+        return true
     }
     // Resume carries the source entry's project·phase (or its absence) onto the new session.
     func resume(_ e: TimeEntry) {
-        stop()
+        endRunning()                                          // not stop(): switching tasks keeps the pomodoro going
         draftProject = e.projectGuid.map { SeveraProject(guid: $0, name: e.projectName ?? "—", phases: []) }
         draftPhase = e.phaseGuid.map {
             SeveraPhase(guid: $0, name: e.phaseName ?? "—", workTypeGuid: e.workTypeGuid, workTypeName: e.workTypeName)
@@ -384,6 +390,7 @@ final class HoursModel: ObservableObject {
 
 struct HoursTab: View {
     @ObservedObject var model: HoursModel
+    let pomodoro: PomodoroModel                  // app-lifetime; PomodoroRow observes it
     @ObservedObject var severa: SeveraModel      // app-lifetime (owned by PanelController), not per tab visit
     @State private var editingID: UUID?
     @State private var newEntryID: UUID?          // a just-added manual entry: Cancel removes it again
@@ -398,6 +405,7 @@ struct HoursTab: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             tracker
+            PomodoroRow(model: pomodoro)
             monthBar
             if let w = model.warning {
                 Text(w).font(.system(size: 11)).foregroundColor(Gruv.red)
