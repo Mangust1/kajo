@@ -113,7 +113,8 @@ Known limits:
 
 ## Status
 
-Current: **v0.52.0**. Recent:
+Current: **v0.53.0**. Recent:
+- **v0.53.0** — song notice: when a new song starts, or playback starts, a notch-wide pill slides out from under the notch for a few seconds with the cover, title and artist. The pomodoro's notice uses the same pill.
 - **v0.52.0** — pomodoro on the Hours tab: work / break minutes, play/pause and stop, with the countdown in the tab and in the notch's left ear. At each switch a sound plays and a pill drops from under the notch with a random one-liner (editable in Settings › Pomodoro, `pomodoro.json`). It never touches the time entries; with *auto* on it starts with a task and stops with it.
 - **v0.51.1** — no built-in world-clock cities or home timezone any more: cities come only from Settings › Calendar (an empty list shows a hint), and the home timezone defaults to the Mac's own.
 

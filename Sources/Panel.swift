@@ -701,6 +701,15 @@ final class PanelController {
         hours.onTrackingChange = { [weak pomodoro] started in   // one-way: Hours → pomodoro auto mode (each side checks nothing else)
             if started { pomodoro?.autoStart() } else { pomodoro?.autoStop() }
         }
+        // New song, or playback started: a toast under the notch. The fields arrive one by one, so wait
+        // for them to settle; the state found at launch is not announced.
+        nowPlaying.$title.combineLatest(nowPlaying.$artist, nowPlaying.$isPlaying)
+            .map { t, a, p in p && !t.isEmpty ? [t, a] : [] }
+            .debounce(for: .seconds(0.6), scheduler: RunLoop.main)
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] v in if v.count == 2 { NotchToast.show(v[0], quip: v[1], colour: Gruv.fg1, art: self?.nowPlaying) } }
+            .store(in: &cancellables)
         notch.onEarsMeasured = { [weak self] w in   // async: never resize the window inside a SwiftUI update
             DispatchQueue.main.async { self?.setEars(w[0] ?? 0, w[1] ?? 0) }
         }

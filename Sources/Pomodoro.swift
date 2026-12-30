@@ -121,7 +121,7 @@ final class PomodoroModel: ObservableObject {
     static func notify(_ phase: Phase, _ minutes: Int) {
         NSSound(named: "Glass")?.play()
         guard Bundle.main.bundleIdentifier != nil else { return }   // unbundled self-check run: no windows
-        PomodoroToast.show(phase == .work ? "Back to work · \(minutes) min" : "Break · \(minutes) min",
+        NotchToast.show(phase == .work ? "Back to work · \(minutes) min" : "Break · \(minutes) min",
                            quip: quips(phase).randomElement() ?? "",
                            colour: phase == .work ? Gruv.green : Gruv.yellow)
     }
@@ -164,22 +164,33 @@ final class PomodoroModel: ObservableObject {
     ]
 }
 
+/// Shared by the pomodoro and the new-song notice: a newer toast replaces the one showing.
 /// A black pill hanging from the notch (top centre of the primary screen), click-through, gone after 6 s.
-enum PomodoroToast {
+enum NotchToast {
     private static var window: NSPanel?
     private static var hide: DispatchWorkItem?
 
-    static func show(_ text: String, quip: String, colour: Color) {
+    static func show(_ text: String, quip: String, colour: Color, art: NowPlayingModel? = nil) {
         guard let screen = NSScreen.screens.first else { return }
         let g = NotchGeometry(screen: screen)
+        let width = max(g.notchRect.width, 200)   // as wide as the notch (a notchless screen has only a 12 pt gap)
         let host = NSHostingView(rootView:
-            VStack(spacing: 2) {
-                Text(text).font(.system(size: 14, weight: .semibold)).foregroundColor(colour)
-                if !quip.isEmpty { Text(quip).font(.system(size: 12)).foregroundColor(Gruv.fg2) }
+            HStack(spacing: 8) {
+                if let art { ToastArt(model: art) }   // observes the model: the cover often arrives after the title
+                VStack(alignment: art == nil ? .center : .leading, spacing: 2) {
+                    Text(text).font(.system(size: 13, weight: .semibold)).foregroundColor(colour).lineLimit(1)
+                    if !quip.isEmpty {
+                        Text(quip).font(.system(size: 11)).foregroundColor(Gruv.fg2)
+                            .lineLimit(2).multilineTextAlignment(art == nil ? .center : .leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                if art != nil { Spacer(minLength: 0) }
             }
-                .padding(.horizontal, 18).padding(.vertical, 9)
-                .background(Color.black)
-                .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: 14, bottomTrailingRadius: 14)))
+            .padding(.horizontal, 10).padding(.top, 4).padding(.bottom, 9)
+            .frame(width: width)
+            .background(Color.black)
+            .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: 12, bottomTrailingRadius: 12)))
         let size = host.fittingSize
         let w = window ?? {
             let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -191,16 +202,33 @@ enum PomodoroToast {
         }()
         window = w
         w.contentView = host
-        w.setFrame(NSRect(x: g.notchRect.midX - size.width / 2, y: g.notchRect.minY - size.height,
-                          width: size.width, height: size.height), display: true)
-        w.alphaValue = 1
-        w.orderFrontRegardless()
+        // Slides out of the notch and back into it: the hidden position is behind the notch itself.
+        let x = g.notchRect.midX - width / 2
+        let shown = NSRect(x: x, y: g.notchRect.minY - size.height, width: width, height: size.height)
+        let hidden = NSRect(x: x, y: g.notchRect.minY, width: width, height: size.height)
         hide?.cancel()
+        if !w.isVisible { w.setFrame(hidden, display: true) }
+        w.orderFrontRegardless()
+        NSAnimationContext.runAnimationGroup { $0.duration = 0.25; w.animator().setFrame(shown, display: true) }
         let item = DispatchWorkItem {
-            NSAnimationContext.runAnimationGroup({ $0.duration = 0.4; w.animator().alphaValue = 0 }) { w.orderOut(nil) }
+            NSAnimationContext.runAnimationGroup({ $0.duration = 0.25; w.animator().setFrame(hidden, display: true) }) {
+                if hide?.isCancelled == false { w.orderOut(nil) }
+            }
         }
         hide = item
         DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: item)
+    }
+}
+
+/// The cover in a song toast; an empty square until it has loaded, so the layout never jumps.
+private struct ToastArt: View {
+    @ObservedObject var model: NowPlayingModel
+    var body: some View {
+        Group {
+            if let img = model.artwork { Image(nsImage: img).resizable().aspectRatio(contentMode: .fill) }
+            else { Gruv.bg2 }
+        }
+        .frame(width: 32, height: 32).clipShape(RoundedRectangle(cornerRadius: 5))
     }
 }
 
